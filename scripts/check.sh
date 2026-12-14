@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# The checks run by name through run (its "$fn"), which shellcheck cannot
+# follow, so it reads every check and the helpers they call as never invoked.
+# shellcheck disable=SC2329
 # The deterministic Go checks, in one gate. `just check` runs it.
 #
 #   scripts/check.sh                 # every module, every package
@@ -37,7 +40,7 @@
 # .dev/check), and the gate ends with one line per check.
 set -uo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 2
 root=$PWD
 
 modules=(. e2e/tui progstatus vt swatch shot tml plot loom sketch acp harness nitpick progresume trp plugins/ci)
@@ -80,6 +83,9 @@ rm -f "$log_dir"/*.log
 # fails to type-check the tree, or misses newer syntax. An environment
 # variable of the same name overrides each one. golangci-lint and govulncheck
 # take their versions from scripts/tool-versions.env, which CI reads too.
+# tool-versions.env holds NAME=VERSION lines only, not a script the linter
+# should follow.
+# shellcheck source=/dev/null
 . scripts/tool-versions.env
 GOLANGCI_LINT=${GOLANGCI_LINT:-go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$GOLANGCI_LINT_VERSION}
 GOVULNCHECK=${GOVULNCHECK:-go run golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION}
@@ -324,7 +330,7 @@ in_modules() {
 		[ ${#p[@]} -eq 0 ] && continue
 		(cd "$mod" && "$@" "${p[@]}") || rc=1
 	done
-	return $rc
+	return "$rc"
 }
 
 # in_build_modules CMD...: in_modules, for the packages go build accepts.
@@ -335,7 +341,7 @@ in_build_modules() {
 		[ ${#p[@]} -eq 0 ] && continue
 		(cd "$mod" && "$@" "${p[@]}") || rc=1
 	done
-	return $rc
+	return "$rc"
 }
 
 # ---------------------------------------------------------------- checks
@@ -345,10 +351,10 @@ check_fmt() {
 	mapfile -t files < <(go_files)
 	[ ${#files[@]} -eq 0 ] && return 0
 	out=$(gofmt -l "${files[@]}")
-	[ -n "$out" ] && { echo "$out" | sed 's/$/: gofmt/'; rc=1; }
+	[ -n "$out" ] && { awk '{ print $0 ": gofmt" }' <<<"$out"; rc=1; }
 	out=$($GOIMPORTS -l "${files[@]}") || rc=1
-	[ -n "$out" ] && { echo "$out" | sed 's/$/: goimports/'; rc=1; }
-	return $rc
+	[ -n "$out" ] && { awk '{ print $0 ": goimports" }' <<<"$out"; rc=1; }
+	return "$rc"
 }
 
 # ghostty_env sets up the go command for the libghostty-vt in $ghostty_pc,
@@ -367,7 +373,7 @@ check_vet() {
 	if [ -n "$ghostty_pc" ]; then
 		(ghostty_env && in_modules go vet -tags ghostty) || rc=1
 	fi
-	return $rc
+	return "$rc"
 }
 
 check_lint() {
@@ -385,7 +391,7 @@ check_lint() {
 		[ ${#p[@]} -eq 0 ] && continue
 		(cd "$mod" && $GOLANGCI_LINT "${args[@]}" "${p[@]}") || rc=1
 	done
-	return $rc
+	return "$rc"
 }
 
 check_tuioslint() {
@@ -399,7 +405,7 @@ check_vuln() {
 		module_touched "$mod" || continue
 		(cd "$mod" && $GOVULNCHECK ./...) || rc=1
 	done
-	return $rc
+	return "$rc"
 }
 
 # The fixers go fix applies, run as a vet tool, so each finding is one line
@@ -498,7 +504,7 @@ check_tidy() {
 		echo "library pins: do not match their folders. Run: scripts/library-pins.sh check"
 		rc=1
 	}
-	return $rc
+	return "$rc"
 }
 
 check_cross() {
@@ -512,7 +518,7 @@ check_cross() {
 	if [ -n "$ghostty_pc" ] && [ "$changed" = 0 ]; then
 		(ghostty_env && in_build_modules go build -tags ghostty -o /dev/null) || rc=1
 	fi
-	return $rc
+	return "$rc"
 }
 
 check_deadcode() {
@@ -550,7 +556,7 @@ check_tests() {
 		[ ${#p[@]} -eq 0 ] && continue
 		(cd "$mod" && go test -count=1 "${p[@]}") || rc=1
 	done
-	return $rc
+	return "$rc"
 }
 
 # The ratchet skips without TUIOS_E2E and without a merge base, so outside CI

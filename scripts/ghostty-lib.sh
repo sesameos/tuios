@@ -145,7 +145,7 @@ TFLAG=""
 # version. Other commits have no exact tag, so only a release hit it.
 ZIG_CACHE="$CACHE/zig-cache-$TARGET"
 rm -rf "$ZIG_CACHE"
-(cd "$SRC" && ZIG_GLOBAL_CACHE_DIR="$ZIG_CACHE" "$ZIG" build --system "$DEPS" -Doptimize=ReleaseFast -Dcpu="$CPU" -Dversion-string="$GHOSTTY_VT_VERSION" $TFLAG --prefix "$OUT/dist")
+(cd "$SRC" && ZIG_GLOBAL_CACHE_DIR="$ZIG_CACHE" "$ZIG" build --system "$DEPS" -Doptimize=ReleaseFast -Dcpu="$CPU" -Dversion-string="$GHOSTTY_VT_VERSION" ${TFLAG:+"$TFLAG"} --prefix "$OUT/dist")
 rm -rf "$ZIG_CACHE"
 
 mkdir -p "$OUT/lib" "$OUT/pkgconfig"

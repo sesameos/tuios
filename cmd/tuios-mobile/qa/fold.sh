@@ -28,7 +28,9 @@
 #  7. Open again: the stage shows the pane.
 #
 # Each file in qa/mutants/fold-*.patch is a bug it must catch.
-# shellcheck disable=SC2016 # the checks are eval'd strings
+# The checks are eval'd strings, and check, trap and eval call the helpers
+# by name.
+# shellcheck disable=SC2016,SC2329
 set -euo pipefail
 
 serial=${ANDROID_SERIAL:-}
@@ -154,11 +156,11 @@ cursor_box() {
 # where the shell's cursor is: the "2" three cells left of it sits inside
 # the block's row, clear of its top and bottom, and the "$" has ink.
 cursor_at_prompt() {
-	local x0 y0 x1 y1 cw ch gx gy gw gh dollar
+	local x0 y0 x1 y1 cw ch gy gh dollar
 	read -r x0 y0 x1 y1 < <(cursor_box "$1")
 	cw=$((x1 - x0)) ch=$((y1 - y0))
 	[ "$cw" -gt 4 ] && [ "$ch" -gt 10 ] || return 1
-	read -r gx gy gw gh < <(magick "$1" -crop "${cw}x${ch}+$((x0 - 3 * cw))+$y0" +repage \
+	read -r _ gy _ gh < <(magick "$1" -crop "${cw}x${ch}+$((x0 - 3 * cw))+$y0" +repage \
 		-colorspace gray -threshold 50% -negate -bordercolor black -trim -format '%[fx:page.x] %[fx:page.y] %w %h' info:)
 	dollar=$(magick "$1" -crop "${cw}x${ch}+$((x0 - 2 * cw))+$y0" +repage -colorspace gray -threshold 50% -negate -format '%[fx:round(mean*w*h)]' info:)
 	echo "cursor $x0,$y0 to $x1,$y1; the 2 before it is $gh high at $gy in the row; the \$ has $dollar ink pixels"
@@ -233,6 +235,7 @@ check "book: the pane is right of the hinge" eval '[ -n "$(term_node)" ] && [ "$
 crossing >"$out/2-crossing.txt"
 shot "$out/2-book.png"
 check "book: the cursor is in the cell after the prompt" cursor_at_prompt "$out/2-book.png"
+# shellcheck disable=SC2034 # read in the eval'd check of step 3
 book_row=$(cursor_height "$out/2-book.png")
 
 step=3

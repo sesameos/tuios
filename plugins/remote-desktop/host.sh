@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Runs on the host, through ssh, as "sh -s". It makes sure a screen-relay
 # engine runs on 127.0.0.1:8080 and prints:
 #   port=PORT

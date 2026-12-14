@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -79,9 +80,13 @@ func hostedHelperWindow(t *testing.T, hub *Daemon, far *farSide, sessionName str
 		t.Fatalf("create the session: %v", err)
 	}
 	raw, _ := json.Marshal(calls)
+	env, err := exec.LookPath("env")
+	if err != nil {
+		t.Fatalf("env is not on PATH: %v", err)
+	}
 	win, err := sess.AddDaemonWindowWith(NewWindowOptions{
 		Host: "build",
-		Command: []string{"/usr/bin/env",
+		Command: []string{env,
 			"TUIOS_HOSTED_HELPER=1",
 			"TUIOS_HOSTED_HELPER_SOCKET=" + far.socket,
 			"TUIOS_HOSTED_HELPER_CALLS=" + string(raw),

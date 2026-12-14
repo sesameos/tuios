@@ -106,7 +106,11 @@ func TestOwnerForgetsAnEmptiedGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := startAt(sid, []string{sh, "-c", "sleep 30 </dev/null >/dev/null 2>&1 & echo $! >" + pidFile}); err != nil {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := startAt(sid, []string{sh, "-c", "'" + sleep + "' 30 </dev/null >/dev/null 2>&1 & echo $! >" + pidFile}); err != nil {
 		t.Fatalf("start the stranger as pid %d: %v", sid, err)
 	}
 	b, err := os.ReadFile(pidFile)

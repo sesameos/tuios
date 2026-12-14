@@ -18,6 +18,9 @@ func TestForegroundGroupStaysInTheGroup(t *testing.T) {
 	if _, err := os.Stat("/proc/self/task"); err != nil {
 		t.Skip("no procfs")
 	}
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("setsid is not on PATH")
+	}
 	cmd := exec.Command("sh", "-c", "sleep 1000 & setsid sleep 1000 & wait")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {

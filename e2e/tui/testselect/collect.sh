@@ -45,7 +45,7 @@ awk 'NR > 1 && $NF > 0 { print $1 }' "$work/base.txt" >"$work/base.keys"
 
 one() {
 	local name=$1 dir="$work/cov/$1" status=0
-	for attempt in 1 2; do
+	for _ in 1 2; do
 		rm -rf "$dir"
 		mkdir -p "$dir"
 		status=0

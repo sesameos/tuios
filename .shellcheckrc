@@ -1,0 +1,5 @@
+# Follow sourced files whatever files a run names, so a script that sources
+# lib.sh is checked the same way in every batch treefmt makes. Relative
+# source paths resolve from the sourcing script's directory.
+external-sources=true
+source-path=SCRIPTDIR

@@ -12,8 +12,11 @@ list="$(cd "$(dirname "$0")" && pwd)/noinline-packages.txt"
 flags=$(go env GOFLAGS)
 while IFS= read -r line || [ -n "$line" ]; do
 	line=${line%%#*}
-	set -- $line
-	[ $# -gt 0 ] || continue
-	flags="$flags -gcflags=$1=-l"
+	# The first field of the line, without globbing the pattern.
+	read -r pkg _ <<EOF
+$line
+EOF
+	[ -n "$pkg" ] || continue
+	flags="$flags -gcflags=$pkg=-l"
 done <"$list"
 printf '%s\n' "${flags# }"

@@ -27,6 +27,21 @@ func runSh(t *testing.T, cmd, path, stdin string) (string, int) {
 	return string(out), code
 }
 
+func toolsPath(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, tool := range []string{"sh", "cat"} {
+		path, err := exec.LookPath(tool)
+		if err != nil {
+			t.Fatalf("%s is not on PATH: %v", tool, err)
+		}
+		if err := os.Symlink(path, filepath.Join(dir, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
 func fakeTuios(t *testing.T, dir, name, print string) {
 	t.Helper()
 	path := filepath.Join(dir, name)
@@ -43,15 +58,16 @@ func TestHookCommandIsHarmlessWithoutTheProgram(t *testing.T) {
 	run := Runner{Program: "tuios"}
 	cmd := run.command(ClaudeCode, 3)
 	payload := `{"hook_event_name":"Stop","session_id":"x","cwd":"/tmp"}`
+	tools := toolsPath(t)
 
-	out, code := runSh(t, cmd, "/usr/bin:/bin", payload)
+	out, code := runSh(t, cmd, tools, payload)
 	if code != 0 || out != "" {
 		t.Fatalf("without tuios: rc=%d out=%q, want rc=0 and no output", code, out)
 	}
 
 	dir := t.TempDir()
 	fakeTuios(t, dir, "tuios", "RAN")
-	out, code = runSh(t, cmd, dir+":/usr/bin:/bin", payload)
+	out, code = runSh(t, cmd, dir+":"+tools, payload)
 	if code != 0 || !strings.Contains(out, "RAN") {
 		t.Fatalf("with tuios: rc=%d out=%q, want the hook to run", code, out)
 	}
@@ -62,15 +78,16 @@ func TestHookCommandIsHarmlessWithoutTheProgram(t *testing.T) {
 func TestStatusLineKeepsTheChainWithoutTheProgram(t *testing.T) {
 	run := Runner{Program: "tuios"}
 	cmd := run.statusLineCommand("echo CHAINED")
+	tools := toolsPath(t)
 
-	out, code := runSh(t, cmd, "/usr/bin:/bin", `{"model":{"display_name":"Opus"}}`)
+	out, code := runSh(t, cmd, tools, `{"model":{"display_name":"Opus"}}`)
 	if code != 0 || strings.TrimSpace(out) != "CHAINED" {
 		t.Fatalf("without tuios: rc=%d out=%q, want the chained command alone", code, out)
 	}
 
 	dir := t.TempDir()
 	fakeTuios(t, dir, "tuios", "RAN")
-	out, code = runSh(t, cmd, dir+":/usr/bin:/bin", `{"model":{"display_name":"Opus"}}`)
+	out, code = runSh(t, cmd, dir+":"+tools, `{"model":{"display_name":"Opus"}}`)
 	if code != 0 || !strings.Contains(out, "RAN") {
 		t.Fatalf("with tuios: rc=%d out=%q, want the wrapper to reach tuios", code, out)
 	}

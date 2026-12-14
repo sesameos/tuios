@@ -282,7 +282,8 @@ out[nix]=$(tf "${f[nix]:-}")
 wire=""
 dirs=$(grep -E '\.go$' <<<"$changed" | grep -v '_test\.go$' | xargs -r -n1 dirname | sort -u | sed 's|^|./|')
 if [ -n "$dirs" ]; then
-	chpk=$(go list $dirs 2>/dev/null | sort -u)
+	mapfile -t dirlist <<<"$dirs"
+	chpk=$(go list "${dirlist[@]}" 2>/dev/null | sort -u)
 	wdeps=$(go list -deps ./internal/session ./vt/snapshot 2>/dev/null | sort -u) || everything "go list failed for the wire packages"
 	wire=$(comm -12 <(grep . <<<"$chpk") <(grep . <<<"$wdeps"))
 fi

@@ -61,12 +61,15 @@ pkgs.buildGo127Module rec {
   # go.work makes the app and the Go libraries in this repository (such as
   # progstatus/) one workspace, so this build uses the library folders, as CI
   # does. go mod vendor refuses a workspace, so the module derivation runs go
-  # work vendor. The e2e suite and the CI plugin leave the workspace first,
-  # so their dependencies stay out of the vendor directory and out of
-  # vendorHash.
+  # work vendor. The e2e suite and the CI plugin leave the workspace, so
+  # their dependencies stay out of the vendor directory and out of
+  # vendorHash. The smaller workspace is a file of its own that GOWORK names,
+  # so go.work stays as the repository declares it (internal/lint reads it).
   postPatch = ''
-    go work edit -dropuse=./e2e/tui
-    go work edit -dropuse=./plugins/ci
+    cp go.work package.work
+    cp go.work.sum package.work.sum
+    go work edit -dropuse=./e2e/tui -dropuse=./plugins/ci package.work
+    export GOWORK="$PWD/package.work"
   '';
   modBuildPhase = ''
     runHook preBuild
@@ -76,4 +79,13 @@ pkgs.buildGo127Module rec {
 
   # This has to be updated each time dependencies are updated.
   vendorHash = "sha256-aP5L1UCfRHGbyKXWU9Ta6A6z2oRnSRr2+zykh67Exlk=";
+
+  meta = {
+    description = "Terminal UI Operating System: a terminal window manager with a session daemon";
+    homepage = "https://github.com/Gaurav-Gosain/tuios";
+    changelog = "https://github.com/Gaurav-Gosain/tuios/blob/main/docs/release-notes/${version}.md";
+    license = pkgs.lib.licenses.mit;
+    mainProgram = "tuios";
+    platforms = pkgs.lib.platforms.linux ++ pkgs.lib.platforms.darwin;
+  };
 }
