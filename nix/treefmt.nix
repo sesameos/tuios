@@ -13,8 +13,7 @@
 
         programs = {
           # Nix
-          nixfmt.enable = true;
-          nixfmt.package = pkgs.nixfmt-rfc-style; # nix standard formatter according to rfc 166
+          nixfmt.enable = true; # treefmt-nix's default package, pkgs.nixfmt: the RFC 166 formatter
           deadnix.enable = true; # removes dead nix code https://github.com/astro/deadnix
           statix.enable = true; # prevents use of nix anti-patterns https://github.com/nerdypepper/statix
           # Bash
