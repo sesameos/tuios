@@ -9,6 +9,9 @@ dist/
 !cmd/tuios-web/
 .direnv/
 result
+
+# Written by the devshell's git-hooks.nix installer: a link into the Nix store.
+/.pre-commit-config.yaml
 *.backup
 *.prof
 cpu.prof

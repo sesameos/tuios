@@ -36,6 +36,18 @@
               config.treefmt.build.wrapper
             ]
             ++ lib.attrValues config.treefmt.build.programs;
+
+          # Installs the pre-commit hooks of nix/checks.nix (gofmt, treefmt)
+          # when the shell is entered in a tuios clone (direnv, .envrc), so a
+          # commit runs the formatters checks.treefmt and checks.pre-commit
+          # enforce. The installer acts on the repository of the working
+          # directory, so a shell entered from another repository with
+          # nix develop <path to tuios> installs nothing there.
+          startup.git-hooks.text = ''
+            if [ -f "$(${lib.getExe pkgs.git} rev-parse --show-toplevel 2>/dev/null)/tuios.nix" ]; then
+              ${config.pre-commit.installationScript}
+            fi
+          '';
         };
 
         commands = [
