@@ -93,7 +93,85 @@ require line, and has Rex check and reload its config. See docs/REX.md.
 widget in the Omarchy bar and a tuios row in the Omarchy menu. See
 docs/OMARCHY.md.`,
 	}
-	cmd.AddCommand(newIntegrationInstallCommand(), newIntegrationUninstallCommand(), newIntegrationStatusCommand())
+	cmd.AddCommand(newIntegrationInstallCommand(), newIntegrationUninstallCommand(), newIntegrationStatusCommand(), newIntegrationRenderCommand())
+	return cmd
+}
+
+func newIntegrationRenderCommand() *cobra.Command {
+	var mcp, mcpWrite, statusLine, noSkill, backend bool
+	var command, then, socket string
+	cmd := &cobra.Command{
+		Use:   "render harness",
+		Short: "Print, as JSON, what install would write for a harness, and write nothing",
+		Long: `Print what 'tuios integration install' writes for one harness, and change no
+file. It is for configuration that is declared rather than edited in place,
+such as a Nix module or a provisioning tool: it places the output itself, and
+'tuios integration status' then reads the entries as current.
+
+Each file is printed with its anchor (config, the harness's configuration
+directory; home; or rex, the folder of Rex's init.lua), its path from there,
+its format, whether install makes it executable, and its content:
+
+  json    a JSON object install merges into the file; the file's other keys stay
+  file    a whole file install owns
+  block   a marked block install appends to the file's own text
+  line    a marked line install appends to the file's own text
+  yaml    a YAML document install merges into the file
+  jsonc   a JSONC object, with its marker comment, whose entries install puts
+          after the file's opening brace
+
+Install takes some choices from the machine. render takes them as flags, so its
+output is the same wherever it runs: --socket names the tool the hook commands
+forward events through (none, nc or socat), where install detects one.
+
+What install runs after writing, such as Rex's config check and reload or
+turning on the Omarchy widget, is not rendered.`,
+		Example: `  tuios integration render claude-code
+  tuios integration render claude-code --command /usr/local/bin/tuios --mcp --statusline --then '~/.claude/statusline.sh'
+  tuios integration render rex --backend`,
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeIntegrationHarness,
+		RunE: func(_ *cobra.Command, args []string) error {
+			env := integration.SystemEnv()
+			var r integration.Rendered
+			var err error
+			switch args[0] {
+			case integration.RexID:
+				r = integration.RenderRex(env, backend)
+			case integration.OmarchyID:
+				r, err = integration.RenderOmarchy(env, command)
+			default:
+				t, ok := integration.LookupTarget(args[0])
+				if !ok {
+					return errfmt.Errorf("no integration for %q. Available: %s", args[0], strings.Join(append(integration.HarnessIDs(), integration.RexID, integration.OmarchyID), ", "))
+				}
+				if socket == "none" {
+					socket = ""
+				}
+				r, err = t.Render(env, integration.RenderOptions{
+					Command: command, Socket: socket, MCP: mcp, MCPWrite: mcpWrite,
+					StatusLine: statusLine, Then: then, NoSkill: noSkill,
+				})
+			}
+			if err != nil {
+				return err
+			}
+			out, err := json.MarshalIndent(r, "", "  ")
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Println(string(out))
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&command, "command", "tuios", "Program the entries run")
+	cmd.Flags().StringVar(&socket, "socket", "none", "Tool the hook commands forward events through: none, nc or socat")
+	cmd.Flags().BoolVar(&noSkill, "no-skill", false, "Leave out the tuios skill")
+	cmd.Flags().BoolVar(&mcp, "mcp", false, "Also render the tuios mcp server entry, without the tools that type into panes")
+	cmd.Flags().BoolVar(&mcpWrite, "mcp-write", false, "Render the tuios mcp entry with --write. Implies --mcp")
+	cmd.Flags().BoolVar(&statusLine, "statusline", false, "Also render Claude Code's status line feed")
+	cmd.Flags().StringVar(&then, "then", "", "Your own status line command, which the feed runs. Implies --statusline")
+	cmd.Flags().BoolVar(&backend, "backend", false, "For rex: render the require line that turns on backend mode")
 	return cmd
 }
 
