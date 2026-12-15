@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/adrg/xdg"
 )
 
 var subprocessHarness = map[string]bool{
@@ -165,6 +167,22 @@ func TestRedirectCheckCatchesAnEscapedGlobal(t *testing.T) {
 	}
 	if err := stillRedirected(os.Getenv("XDG_STATE_HOME")); err != nil {
 		t.Fatalf("this binary's own tree was reported as escaped: %v", err)
+	}
+}
+
+// TestSearchDirsStayInsideTheTree checks that the system search lists, which
+// xdg.SearchConfigFile and xdg.SearchDataFile walk after the user's own
+// directory, point into the throwaway tree. A machine that layers config
+// through XDG_CONFIG_DIRS, such as a Nix-built wrapper with a read-only
+// config.toml, otherwise hands that file to every test that loads config.
+func TestSearchDirsStayInsideTheTree(t *testing.T) {
+	tree := filepath.Clean(os.Getenv("HOME")) + string(filepath.Separator)
+	for name, dirs := range map[string][]string{"XDG_CONFIG_DIRS": xdg.ConfigDirs, "XDG_DATA_DIRS": xdg.DataDirs} {
+		for _, dir := range dirs {
+			if !strings.HasPrefix(filepath.Clean(dir)+string(filepath.Separator), tree) {
+				t.Errorf("%s holds %s, outside the throwaway tree %s", name, dir, tree)
+			}
+		}
 	}
 }
 

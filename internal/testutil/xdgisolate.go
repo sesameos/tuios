@@ -24,6 +24,11 @@ var xdgVars = []string{
 	"XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
 }
 
+var xdgSearchVars = map[string]string{
+	"XDG_CONFIG_DIRS": "config-dirs",
+	"XDG_DATA_DIRS":   "data-dirs",
+}
+
 var windowsDirVars = []string{"USERPROFILE", "LOCALAPPDATA", "APPDATA"}
 
 func isolateXDG() (dir string, check func() error) {
@@ -34,6 +39,11 @@ func isolateXDG() (dir string, check func() error) {
 	pinGoDirs()
 	for _, name := range xdgVars {
 		if err := os.Setenv(name, tmp); err != nil {
+			panic(fmt.Sprintf("testutil: set %s: %v", name, err))
+		}
+	}
+	for name, sub := range xdgSearchVars {
+		if err := os.Setenv(name, filepath.Join(tmp, sub)); err != nil {
 			panic(fmt.Sprintf("testutil: set %s: %v", name, err))
 		}
 	}
@@ -127,6 +137,13 @@ func stillRedirected(tmp string) error {
 		}
 		if !strings.HasPrefix(filepath.Clean(path)+string(filepath.Separator), filepath.Clean(tmp)+string(filepath.Separator)) {
 			escaped = append(escaped, fmt.Sprintf("  %s is %s", name, path))
+		}
+	}
+	for name, dirs := range map[string][]string{"XDG_CONFIG_DIRS": xdg.ConfigDirs, "XDG_DATA_DIRS": xdg.DataDirs} {
+		for _, path := range dirs {
+			if !strings.HasPrefix(filepath.Clean(path)+string(filepath.Separator), filepath.Clean(tmp)+string(filepath.Separator)) {
+				escaped = append(escaped, fmt.Sprintf("  %s holds %s", name, path))
+			}
 		}
 	}
 	if runtime.GOOS == "windows" {
