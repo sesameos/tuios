@@ -10,6 +10,7 @@ import (
 
 	"github.com/Gaurav-Gosain/tuios/internal/shquote"
 
+	"github.com/Gaurav-Gosain/tuios/internal/config"
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 	"github.com/Gaurav-Gosain/tuios/internal/integration"
 	"github.com/spf13/cobra"
@@ -122,7 +123,9 @@ its format, whether install makes it executable, and its content:
 
 Install takes some choices from the machine. render takes them as flags, so its
 output is the same wherever it runs: --socket names the tool the hook commands
-forward events through (none, nc or socat), where install detects one.
+forward events through (none, nc, socat, or an absolute path to one of them),
+where install reads [agents] hook_socket and, for auto, detects one. A tool
+given by absolute path runs whatever PATH the harness gives its hooks.
 
 What install runs after writing, such as Rex's config check and reload or
 turning on the Omarchy widget, is not rendered.`,
@@ -145,7 +148,7 @@ turning on the Omarchy widget, is not rendered.`,
 				if !ok {
 					return errfmt.Errorf("no integration for %q. Available: %s", args[0], strings.Join(append(integration.HarnessIDs(), integration.RexID, integration.OmarchyID), ", "))
 				}
-				if socket == "none" {
+				if socket == config.HookSocketNone {
 					socket = ""
 				}
 				r, err = t.Render(env, integration.RenderOptions{
@@ -165,7 +168,7 @@ turning on the Omarchy widget, is not rendered.`,
 		},
 	}
 	cmd.Flags().StringVar(&command, "command", "tuios", "Program the entries run")
-	cmd.Flags().StringVar(&socket, "socket", "none", "Tool the hook commands forward events through: none, nc or socat")
+	cmd.Flags().StringVar(&socket, "socket", "none", "Tool the hook commands forward events through: none, nc, socat, or an absolute path to one")
 	cmd.Flags().BoolVar(&noSkill, "no-skill", false, "Leave out the tuios skill")
 	cmd.Flags().BoolVar(&mcp, "mcp", false, "Also render the tuios mcp server entry, without the tools that type into panes")
 	cmd.Flags().BoolVar(&mcpWrite, "mcp-write", false, "Render the tuios mcp entry with --write. Implies --mcp")
@@ -177,7 +180,7 @@ turning on the Omarchy widget, is not rendered.`,
 
 func newIntegrationInstallCommand() *cobra.Command {
 	var all, mcp, mcpWrite, statusLine, noSkill, force, backend bool
-	var command, then string
+	var command, then, socket string
 	cmd := &cobra.Command{
 		Use:   "install [harness...]",
 		Short: "Write tuios's hook entries into a harness's configuration",
@@ -207,7 +210,14 @@ for the rail and the Inbox, and prints nothing. It is opt in, and a status
 line of your own is never replaced: install then refuses and prints the
 command that keeps it. --then CMD chains to your command, which is run with
 the same input and whose output is printed unchanged, so your status line
-stays as it was. Uninstall puts your command back.`,
+stays as it was. Uninstall puts your command back.
+
+The hook commands forward each event to the daemon through a socket tool, so a
+hook reports without starting tuios, when one is chosen: --socket, else
+[agents] hook_socket in the config. auto, the default, takes nc or socat from
+PATH when it passes a check that it waits for the daemon's answer. none starts
+tuios for each event. nc or socat names the tool, and an absolute path to one
+pins it.`,
 		Example: `  tuios integration install claude-code
   tuios integration install claude-code --mcp
   tuios integration install claude-code --statusline
@@ -231,6 +241,13 @@ stays as it was. Uninstall puts your command back.`,
 				return nil
 			}
 			env := integration.SystemEnv()
+			if socket != "" {
+				if err := config.CheckHookSocket(socket); err != nil {
+					return errfmt.Errorf("--socket: %w", err)
+				}
+				chosen := integration.ChooseHookSocket(socket, env.LookPath)
+				env.HookSocket = func() string { return chosen }
+			}
 			targets, err := integrationTargets(env, args, all, true)
 			if err != nil {
 				return err
@@ -311,6 +328,7 @@ stays as it was. Uninstall puts your command back.`,
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "Install for every supported harness whose configuration directory exists")
 	cmd.Flags().StringVar(&command, "command", "tuios", "Program the hooks run, when tuios is not on the harness's PATH")
+	cmd.Flags().StringVar(&socket, "socket", "", "Tool the hook commands forward events through: auto, none, nc, socat, or an absolute path to one (default: [agents] hook_socket)")
 	cmd.Flags().BoolVar(&noSkill, "no-skill", false, "Do not write the tuios skill for the harness")
 	cmd.Flags().BoolVar(&backend, "backend", false, "For rex: turn on backend mode, and set Rex's Startup command so each new block is a tuios pane")
 	cmd.Flags().BoolVar(&force, "force", false, "For rex: replace a tuios.lua with changes of your own (it is kept as tuios.lua"+integration.BackupSuffix+"). For omarchy: replace a tuios.agents plugin that tuios did not write")

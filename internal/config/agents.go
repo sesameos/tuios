@@ -1,9 +1,12 @@
 package config
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 )
 
 // AgentsConfig is the [agents] table.
@@ -50,6 +53,13 @@ type AgentsConfig struct {
 	// after its task: "on" (the default) or "off". Off also tells the agent
 	// not to rename its pane or its session. See NameHintOn.
 	NameHint string `toml:"name_hint,omitempty"`
+	// HookSocket is the tool the hook commands integration install writes
+	// forward events through, so a hook reports without starting tuios:
+	// "auto" (the default) finds nc or socat on PATH, "none" starts
+	// tuios for each event, "nc" or "socat" names the tool, and an absolute
+	// path to one of them pins it. integration status judges the installed
+	// hooks against the same choice. See NormalizeHookSocket.
+	HookSocket string `toml:"hook_socket,omitempty"`
 	// ACPVersion is the ACP version a pane start-agent --protocol acp opens
 	// asks the agent for: 1, the default, or 2. Version 2 is a draft of the
 	// spec, which asks clients not to ask for it by default until it is
@@ -298,6 +308,47 @@ const (
 
 // AskpassModes are the values [agents] askpass takes.
 var AskpassModes = []string{AskpassOn, AskpassOff}
+
+// The words of [agents] hook_socket. A value may also be an absolute path to
+// nc or socat.
+const (
+	HookSocketAuto  = "auto"
+	HookSocketNone  = "none"
+	HookSocketNC    = "nc"
+	HookSocketSocat = "socat"
+)
+
+// NormalizeHookSocket reads an [agents] hook_socket value: HookSocketNone,
+// HookSocketNC, HookSocketSocat, an absolute path to nc or socat, or
+// HookSocketAuto for empty and for anything CheckHookSocket refuses.
+func NormalizeHookSocket(v string) string {
+	v = strings.TrimSpace(v)
+	if CheckHookSocket(v) != nil || v == "" {
+		return HookSocketAuto
+	}
+	if !filepath.IsAbs(v) {
+		return strings.ToLower(v)
+	}
+	return v
+}
+
+// CheckHookSocket refuses an [agents] hook_socket value that is not auto,
+// none, nc, socat, or an absolute path whose file name is nc or socat.
+func CheckHookSocket(v string) error {
+	v = strings.TrimSpace(v)
+	if filepath.IsAbs(v) {
+		switch filepath.Base(v) {
+		case HookSocketNC, HookSocketSocat:
+			return nil
+		}
+		return errfmt.Errorf("%q is not a path to nc or socat", v)
+	}
+	switch strings.ToLower(v) {
+	case "", HookSocketAuto, HookSocketNone, HookSocketNC, HookSocketSocat:
+		return nil
+	}
+	return errfmt.Errorf("%q is not auto, none, nc, socat, or an absolute path to nc or socat", v)
+}
 
 // NormalizeNameHint reads an [agents] name_hint value. Empty and anything
 // unrecognised mean the default, "on".

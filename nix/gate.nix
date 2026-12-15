@@ -89,8 +89,12 @@ _: {
         # guard fails when a test wrote into them. A CI runner has system
         # terminfo (guestenv.PaneTerm keeps a TERM only when its entry
         # exists) and util-linux (tests start setsid); stdenv has neither.
+        # socat is the hook socket tool the integration tests pin and probe.
         go-test = gate "go-test" {
-          inputs = [ pkgs.util-linux ];
+          inputs = [
+            pkgs.util-linux
+            pkgs.socat
+          ];
           run = ''
             home="$TMPDIR/home"
             export HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" \

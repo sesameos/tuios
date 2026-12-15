@@ -17,6 +17,7 @@ import (
 
 	"github.com/Gaurav-Gosain/tuios/internal/shquote"
 
+	"github.com/Gaurav-Gosain/tuios/internal/config"
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 	"github.com/Gaurav-Gosain/tuios/internal/jsonx"
 	"github.com/Gaurav-Gosain/tuios/internal/tarpack"
@@ -59,7 +60,13 @@ type Env struct {
 	HookSocket func() string
 }
 
-var systemHookSocket = sync.OnceValue(func() string { return DetectHookSocket(exec.LookPath) })
+var systemHookSocket = sync.OnceValue(func() string {
+	setting := config.HookSocketAuto
+	if cfg, err := config.LoadExistingUserConfig(); err == nil && cfg != nil {
+		setting = cfg.Agents.HookSocket
+	}
+	return ChooseHookSocket(setting, exec.LookPath)
+})
 
 // SystemEnv is the running process's own environment.
 func SystemEnv() Env {
@@ -725,7 +732,8 @@ func (t *Target) Status(env Env, tuios string) Status {
 		}
 		files = append(files, have)
 	}
-	installed, current, version, err := t.stateOf(env, files, tuios)
+	socket := t.statusSocket(env, files)
+	installed, current, version, err := t.stateOf(env, files, Runner{Program: tuios, Socket: socket})
 	if err != nil {
 		st.Notes = append(st.Notes, err.Error())
 		st.Unreadable = true
@@ -739,23 +747,49 @@ func (t *Target) Status(env Env, tuios string) Status {
 			if st.Program == "" {
 				st.Program = prog
 			}
-			if _, cur, _, err := t.stateOf(env, files, prog); err == nil && cur {
+			if _, cur, _, err := t.stateOf(env, files, Runner{Program: prog, Socket: socket}); err == nil && cur {
 				st.Program, st.OtherProgram = prog, true
 				break
 			}
 		}
 		if !st.OtherProgram && st.Version == st.WantVersion {
-			st.Differs = t.differences(env, files, tuios)
+			st.Differs = t.differences(env, files, Runner{Program: tuios, Socket: socket})
 		}
 	}
 	st.Notes = append(st.Notes, t.notes(env)...)
 	return st
 }
 
-func (t *Target) stateOf(env Env, files [][]byte, tuios string) (installed, current bool, version int, err error) {
+func (t *Target) statusSocket(env Env, files [][]byte) string {
+	for _, cmd := range installedCommands(t, files) {
+		if tool := forwarderTool(cmd); filepath.IsAbs(tool) && probeSocketTool(tool) {
+			return tool
+		}
+	}
+	if env.HookSocket != nil {
+		return env.HookSocket()
+	}
+	return ""
+}
+
+func installedCommands(t *Target, files [][]byte) []string {
+	hook := regexp.MustCompile(`"((?:[^"\\]|\\.)*? agent-hook ` + regexp.QuoteMeta(t.ID) + ` ` + managedMarker + ` \d+'?)"`)
+	var out []string
+	for _, data := range files {
+		for _, m := range hook.FindAllSubmatch(data, -1) {
+			var cmd string
+			if jsonx.Unmarshal([]byte(`"`+string(m[1])+`"`), &cmd) == nil {
+				out = append(out, cmd)
+			}
+		}
+	}
+	return out
+}
+
+func (t *Target) stateOf(env Env, files [][]byte, run Runner) (installed, current bool, version int, err error) {
 	allCurrent := true
 	for i, f := range t.files(env) {
-		ins, cur, v, err := f.format.state(t, files[i], t.runner(env, tuios))
+		ins, cur, v, err := f.format.state(t, files[i], run)
 		if err != nil {
 			return false, false, 0, errfmt.Errorf("cannot parse %s: %w", filepath.Join(t.ConfigDir(env), f.file), err)
 		}
@@ -768,8 +802,7 @@ func (t *Target) stateOf(env Env, files [][]byte, tuios string) (installed, curr
 	return installed, installed && allCurrent, version, nil
 }
 
-func (t *Target) differences(env Env, files [][]byte, tuios string) []string {
-	run := t.runner(env, tuios)
+func (t *Target) differences(env Env, files [][]byte, run Runner) []string {
 	var out []string
 	for i, f := range t.files(env) {
 		if _, cur, _, err := f.format.state(t, files[i], run); err != nil || cur {
@@ -792,7 +825,6 @@ func (t *Target) differences(env Env, files [][]byte, tuios string) []string {
 }
 
 func installedPrograms(t *Target, files [][]byte) []string {
-	hook := regexp.MustCompile(`"((?:[^"\\]|\\.)*? agent-hook ` + regexp.QuoteMeta(t.ID) + ` ` + managedMarker + ` \d+'?)"`)
 	var out []string
 	add := func(p string) {
 		p = unshellWord(strings.TrimPrefix(p, "& "))
@@ -807,12 +839,9 @@ func installedPrograms(t *Target, files [][]byte) []string {
 				add(p)
 			}
 		}
-		for _, m := range hook.FindAllSubmatch(data, -1) {
-			var cmd string
-			if jsonx.Unmarshal([]byte(`"`+string(m[1])+`"`), &cmd) == nil {
-				add(hookProgram(cmd, t.ID))
-			}
-		}
+	}
+	for _, cmd := range installedCommands(t, files) {
+		add(hookProgram(cmd, t.ID))
 	}
 	return out
 }

@@ -3698,6 +3698,33 @@ the agents that start after it. `tuios set-config agents.name_hint off`
 sets it in a running session and writes `config.toml`. The settings page has this option on the Behavior
 tab, as "Agents name their panes".
 
+## The hook socket tool
+
+The hook commands that `tuios integration install` writes can send each event
+straight to the daemon's socket through `nc` or `socat`, so a hook reports
+without starting tuios. Without such a tool, each event starts
+`tuios agent-hook`, which reports the same state. `hook_socket` in `[agents]`
+chooses the tool:
+
+```toml
+[agents]
+hook_socket = "auto"   # auto (default), none, nc, socat, or an absolute path to nc or socat
+```
+
+`auto` takes `nc`, then `socat`, from `PATH`, and only a tool that keeps the
+connection open after its input ends and waits for the daemon's answer. Some
+builds of `nc` close at the end of their input and are not taken. `none`
+starts tuios for each event. `nc` or `socat` runs the tool from the `PATH`
+the harness gives its hooks. An absolute path runs that file, whatever `PATH`
+holds. `tuios integration install --socket` takes the same values, and wins
+over `hook_socket` for that install.
+
+`tuios integration status` judges the installed hooks by the same choice, so
+hooks written with another tool read as out of date. Hooks that name a tool by
+absolute path are judged by running that tool: they read as current where it
+passes the check. The value names a program the host runs, so the settings
+page does not show it and a look cannot set it.
+
 ## The agent list
 
 On a screen 80 columns or wider, the agents view (`ctrl+b i`) shows the list

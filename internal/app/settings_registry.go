@@ -504,6 +504,7 @@ var settingsUIExcluded = map[string]string{
 
 	"notifications.agent.command":       "a shell command the host runs. A panel that any client can open does not show it",
 	"appearance.selection.copy_command": "a shell command the host runs on each yank. A panel that any client can open does not show it",
+	"agents.hook_socket":                "a program the host's hooks run. A panel that any client can open does not show it",
 
 	"screenshot.directory": "a write path on the server. A panel that any client can open does not show it",
 	"screenshot.font_file": "a read path on the server. A panel that any client can open does not show it",

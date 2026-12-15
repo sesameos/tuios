@@ -17,7 +17,9 @@ type RenderOptions struct {
 	// Command is the program the entries run, as install's --command.
 	Command string
 	// Socket is the tool the hook commands forward events through: "" for
-	// none, SocketNC or SocketSocat. Install detects it (DetectHookSocket).
+	// none, SocketNC or SocketSocat by name, or an absolute path to one of
+	// them, which the hook runs whatever PATH it gets. Install detects a tool
+	// by name (DetectHookSocket); status judges a pinned one by running it.
 	Socket     string
 	MCP        bool
 	MCPWrite   bool
@@ -132,8 +134,8 @@ func RenderOmarchy(env Env, tuios string) (Rendered, error) {
 // entries are the ones install writes. env resolves where each file goes.
 func (t *Target) Render(env Env, o RenderOptions) (Rendered, error) {
 	out := Rendered{Harness: t.ID, Version: t.Version}
-	if !slices.Contains([]string{"", SocketNC, SocketSocat}, o.Socket) {
-		return out, errfmt.Errorf("socket %q: want none, %s or %s", o.Socket, SocketNC, SocketSocat)
+	if o.Socket != "" && SocketKind(o.Socket) == "" {
+		return out, errfmt.Errorf("socket %q: want none, %s, %s, or an absolute path to one of them", o.Socket, SocketNC, SocketSocat)
 	}
 	if o.Command == "" {
 		return out, errfmt.Errorf("render needs the program the entries run")

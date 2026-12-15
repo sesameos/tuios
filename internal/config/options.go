@@ -1368,6 +1368,11 @@ var optionSpecs = []Option{
 		Fallback:    NameHintOn, Normalize: trimLower,
 	},
 	{
+		Path: "agents.hook_socket", Type: OptionString, Section: "agents",
+		Description: "The tool the hooks that integration install writes forward events through, so a hook reports without starting tuios. auto finds nc or socat on PATH. none starts tuios for each event. nc or socat names the tool, and an absolute path to one pins it. integration status judges the hooks against the same choice.",
+		Check:       CheckHookSocket, Normalize: NormalizeHookSocket,
+	},
+	{
 		Path: "agents.card_preview", Type: OptionString, Section: "agents",
 		Description: "Where the task board shows the preview of the focused card. Choose beside the columns, over them, beside them on a wide screen only, or never. Space on a card opens and closes it.",
 		Accepted:    CardPreviews,

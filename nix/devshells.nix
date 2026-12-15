@@ -27,6 +27,8 @@
                 gotools
                 go-tools
                 golangci-lint
+                # The hook socket tool the integration tests pin and probe.
+                socat
                 ;
             }
             ++ [

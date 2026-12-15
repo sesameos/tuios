@@ -1551,6 +1551,7 @@ func DefaultConfig() *UserConfig {
 			ViewList:          AgentsViewListColumn,
 			Mermaid:           AgentsMermaidAuto,
 			NameHint:          NameHintOn,
+			HookSocket:        HookSocketAuto,
 			Askpass:           AskpassOn,
 			CardPreview:       CardPreviewAuto,
 			AskWaitSeconds:    DefaultAskWaitSeconds,

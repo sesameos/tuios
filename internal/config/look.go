@@ -182,6 +182,7 @@ func IsLookKey(path string) bool {
 }
 
 var hostReaching = map[string]bool{
+	"agents.hook_socket":                true,
 	"appearance.link_opener":            true,
 	"appearance.preferred_shell":        true,
 	"appearance.selection.copy_command": true,

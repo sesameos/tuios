@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -488,7 +489,11 @@ func (t *Target) StatusLineState(env Env, tuios string) StatusLineStatus {
 	if slot.isCmd {
 		if program, version, then, ok := managedStatusLine(slot.command); ok {
 			st.Installed, st.Version, st.Then = true, version, then
-			st.Current = program == tuios && version == StatusLineVersion && slot.command == t.runner(env, tuios).statusLineCommand(then)
+			run := t.runner(env, tuios)
+			if tool := forwarderTool(slot.command); filepath.IsAbs(tool) && probeSocketTool(tool) {
+				run.Socket = tool
+			}
+			st.Current = program == tuios && version == StatusLineVersion && slot.command == run.statusLineCommand(then)
 			return st
 		}
 		st.Command = slot.command
