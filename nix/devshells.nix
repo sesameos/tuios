@@ -29,6 +29,8 @@
                 golangci-lint
                 # The hook socket tool the integration tests pin and probe.
                 socat
+                # internal/gitstate and the jj tests run jj; without it they skip.
+                jujutsu
                 ;
             }
             ++ [

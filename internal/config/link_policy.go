@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
+	"github.com/adrg/xdg"
 )
 
 // Link capabilities, the values of allow.
@@ -291,52 +291,14 @@ func validFilesRoot(r string) bool {
 
 // DefaultFilesRoot is the receive folder: where another machine may write
 // files here when files_roots says nothing. It is a tuios folder in the
-// downloads folder: ~/Downloads/tuios on macOS and Windows, and on other
-// systems the XDG download folder ($XDG_DOWNLOAD_DIR, or the one
-// user-dirs.dirs names) or ~/Downloads. It is empty when there is no home
-// folder.
+// downloads folder as the system names it: $XDG_DOWNLOAD_DIR or the one
+// user-dirs.dirs names on Linux and the BSDs, the Downloads known folder on
+// Windows, ~/Downloads otherwise. It is empty when there is no home folder.
 func DefaultFilesRoot() string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	if home, err := os.UserHomeDir(); err != nil || home == "" || xdg.UserDirs.Download == "" {
 		return ""
 	}
-	dl := filepath.Join(home, "Downloads")
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
-		if d := xdgDownloadDir(home); d != "" {
-			dl = d
-		}
-	}
-	return filepath.Join(dl, "tuios")
-}
-
-func xdgDownloadDir(home string) string {
-	expand := func(v string) string {
-		v = strings.Trim(strings.TrimSpace(v), `"`)
-		if strings.HasPrefix(v, "$HOME") {
-			v = home + v[len("$HOME"):]
-		}
-		if !filepath.IsAbs(v) {
-			return ""
-		}
-		return filepath.Clean(v)
-	}
-	if v := os.Getenv("XDG_DOWNLOAD_DIR"); v != "" {
-		return expand(v)
-	}
-	cfg := os.Getenv("XDG_CONFIG_HOME")
-	if cfg == "" {
-		cfg = filepath.Join(home, ".config")
-	}
-	data, err := os.ReadFile(filepath.Join(cfg, "user-dirs.dirs"))
-	if err != nil {
-		return ""
-	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "XDG_DOWNLOAD_DIR="); ok {
-			return expand(v)
-		}
-	}
-	return ""
+	return filepath.Join(xdg.UserDirs.Download, "tuios")
 }
 
 // ParseHostedGrace reads hosted_grace: a Go duration, or "0" for none. A

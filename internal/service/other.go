@@ -12,3 +12,7 @@ func Get(name string) Status                 { return Status{Name: name, Linger:
 func UsesLinger() bool                       { return false }
 
 func unescapeMarker(s string) string { return s }
+
+func expandMarker(s string) string { return s }
+
+func unitText(Spec) (string, error) { return "", ErrUnsupported }

@@ -22,15 +22,13 @@ func (d *Daemon) verbListThemes(cs *connState, params json.RawMessage) (any, *ve
 	_, problems := theme.ReloadCustomThemes()
 
 	all := theme.AvailableThemes()
-	themesDir, dirErr := theme.GetThemesDir()
+	themesDir := theme.ThemesWriteDir()
 
 	out := map[string]any{
 		"type":       "theme_list",
 		"total":      len(all),
 		"themes_dir": themesDir,
-	}
-	if dirErr != nil {
-		out["themes_dir_error"] = dirErr.Error()
+		"theme_dirs": theme.ThemeDirs(),
 	}
 	if len(problems) > 0 {
 		out["problems"] = problems

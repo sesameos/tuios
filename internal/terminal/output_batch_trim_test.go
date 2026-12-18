@@ -21,30 +21,6 @@ func batchTrimChunk(first int) []byte {
 	return b
 }
 
-func settledLiveHeap(t *testing.T) int64 {
-	t.Helper()
-	const margin = 16 << 10
-	const quiet = 3 * time.Second
-	const tries = 150
-	const gap = 100 * time.Millisecond
-	anchor := liveHeap()
-	since := time.Now()
-	for range tries {
-		time.Sleep(gap)
-		cur := liveHeap()
-		if d := cur - anchor; d < -margin || d > margin {
-			anchor, since = cur, time.Now()
-			continue
-		}
-		if time.Since(since) >= quiet {
-			return cur
-		}
-	}
-	t.Logf("the heap had not stayed still for %v within %d readings %v apart; the baseline is the last of them",
-		quiet, tries, gap)
-	return liveHeap()
-}
-
 func floodPanesWithChunks(t *testing.T, windows []*Window, chunks int) (idle time.Time) {
 	t.Helper()
 	releases := make([]func(), len(windows))
@@ -89,69 +65,62 @@ func floodPanesWithChunks(t *testing.T, windows []*Window, chunks int) (idle tim
 // floods in bursts would otherwise grow it again at every burst, and once the
 // pane has stayed idle for a second it is given back. A burst after that still
 // reaches the screen.
+//
+// It reads what it means: the batch's capacity, and how long the writer kept
+// it idle, both as the writer records them on its queue (noteBatch). No
+// reading depends on when the test runs or what else is on the heap, so a
+// loaded runner cannot fail it.
+//
+// Negative controls: a batch let go as soon as the pane is idle fails the check
+// of how long it was kept; one never let go fails the wait for the give-back.
 func TestFloodedDaemonPanesGiveBackTheirBatchAfterASecond(t *testing.T) {
 	const panes = 6
 	const chunks = 15
-	const kept = 150_000
-	const budget = 150_000
-	const earlyBy = 800 * time.Millisecond
-	const earlyAt = 475 * time.Millisecond
-	const floods = 5
+	const kept = (chunks - 1) * 16 << 10
 
 	burst := chunks * batchTrimLines
 	depth := 1
 	if vt.Backend == "ghostty" {
 		depth = 2 * burst
 	}
-	before := settledLiveHeap(t)
 	windows := make([]*Window, panes)
 	for i := range windows {
 		windows[i] = memoryWindow(t, "batch-"+strconv.Itoa(i), 12, 6, depth)
 	}
-	var idle, drained time.Time
-	var early int64
-	for flood := 1; ; flood++ {
-		idle = floodPanesWithChunks(t, windows, chunks)
-		drained = time.Now()
-		for i, w := range windows {
-			w.outputQ.mu.Lock()
-			slots := len(w.outputQ.buf)
-			w.outputQ.mu.Unlock()
-			if slots > outputQueueKeep {
-				t.Fatalf("pane %d: the flood grew the queue to %d slots, want it at %d or fewer so only the batch grew",
-					i, slots, outputQueueKeep)
-			}
+	floodPanesWithChunks(t, windows, chunks)
+	for i, w := range windows {
+		w.outputQ.mu.Lock()
+		slots := len(w.outputQ.buf)
+		w.outputQ.mu.Unlock()
+		if slots > outputQueueKeep {
+			t.Fatalf("pane %d: the flood grew the queue to %d slots, want it at %d or fewer so only the batch grew",
+				i, slots, outputQueueKeep)
 		}
-		time.Sleep(time.Until(idle.Add(earlyAt)))
-		early = liveHeap()
-		took := time.Since(idle)
-		if took <= earlyBy {
-			break
+		if held, _ := w.outputQ.heldBatch(); held < kept {
+			t.Fatalf("pane %d holds a batch of %d bytes right after the drain, want the grown batch (at least %d bytes) "+
+				"kept until the pane has been idle for a second", i, held, kept)
 		}
-		if flood == floods {
-			t.Fatalf("the first reading came %v after the first pane drained in all %d floods, more than the %v the check needs",
-				took, floods, earlyBy)
-		}
-		t.Logf("flood %d: the first reading came %v after the first pane drained, so this flood decides nothing", flood, took)
-		time.Sleep(1500 * time.Millisecond)
 	}
-	time.Sleep(time.Until(drained.Add(1500 * time.Millisecond)))
-	lateAt := time.Since(drained)
-	late := liveHeap()
-	runtime.KeepAlive(windows)
 
-	heldEarly := (early - before) / panes
-	heldLate := (late - before) / panes
-	t.Logf("a pane holds %d bytes %v after the first pane drained and %d bytes %v after the last one did",
-		heldEarly, earlyAt, heldLate, lateAt)
-	if heldEarly < kept {
-		t.Fatalf("a pane holds %d bytes shortly after the drain, want the grown batch (at least %d bytes) "+
-			"kept until the pane has been idle for a second", heldEarly, kept)
+	guard := time.Now().Add(30 * time.Second)
+	for i, w := range windows {
+		var held int
+		var idle time.Duration
+		for {
+			if held, idle = w.outputQ.heldBatch(); held <= outputBatchKeep {
+				break
+			}
+			if time.Now().After(guard) {
+				t.Fatalf("pane %d still holds a batch of %d bytes at the test's guard, want at most %d: it was never given back",
+					i, held, outputBatchKeep)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if idle < outputQueueTrimAfter {
+			t.Fatalf("pane %d let its batch go after %v idle, want it kept for %v", i, idle, outputQueueTrimAfter)
+		}
 	}
-	if heldLate > budget {
-		t.Fatalf("a pane holds %d bytes of live heap %v after the drain returned (the reading is due 1.5s after it), the budget is %d",
-			heldLate, lateAt, budget)
-	}
+	runtime.KeepAlive(windows)
 
 	w := windows[0]
 	w.LockIO()

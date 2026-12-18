@@ -34,7 +34,7 @@ func launchctl(args ...string) error {
 }
 
 func plist(s Spec) string {
-	argv := LoginCommand(s.Shell, s.Binary)
+	argv := LoginCommand(s.Shell, s.Binary, s.Args...)
 	keepAlive := "\t<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>\n"
 	if s.App != "" {
 		argv = []string{"/usr/bin/open", "-g", "-a", s.App, "--args", "daemon", "--service"}
@@ -177,3 +177,7 @@ func Get(name string) Status {
 func UsesLinger() bool { return false }
 
 func unescapeMarker(s string) string { return html.UnescapeString(s) }
+
+func expandMarker(s string) string { return s }
+
+func unitText(s Spec) (string, error) { return plist(s), nil }

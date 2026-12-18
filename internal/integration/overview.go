@@ -93,7 +93,7 @@ func (s Status) State() State {
 // whose files could not be read needs a person, not an install.
 func (s Status) NeedsAction() bool {
 	st := s.State()
-	return !s.Unreadable && (st == StateOutOfDate || st == StateNotInstalled)
+	return !s.Unreadable && !s.Declared && (st == StateOutOfDate || st == StateNotInstalled)
 }
 
 // InstallProgram is the program an install or update writes: the one the
@@ -116,6 +116,9 @@ func (s Status) Verdict() string {
 		}
 		return fmt.Sprintf("installed, current (v%d)", s.Version)
 	case StateOutOfDate:
+		if s.Declared {
+			return fmt.Sprintf("declared in %s, out of date (v%d, this tuios installs v%d): regenerate it from the configuration that declares it", s.Path, s.Version, s.WantVersion)
+		}
 		if s.Version == s.WantVersion && len(s.Differs) > 0 {
 			return "installed, out of date: " + strings.Join(s.Differs, "; ") + ": run tuios integration install " + s.Harness
 		}

@@ -73,11 +73,11 @@ func resumeHarnessOf(w WindowState) string {
 	return w.AgentHarness
 }
 
-func resumeFlagsOf(w WindowState, hid string) []string {
+func resumeLaunchedOf(w WindowState, hid string) harness.Launched {
 	if w.AgentFlags == nil || w.AgentFlags.Harness != hid {
-		return nil
+		return harness.Launched{}
 	}
-	return w.AgentFlags.Flags
+	return w.AgentFlags.launched()
 }
 
 func agentWasLive(w WindowState) bool {
@@ -92,7 +92,7 @@ func (d *Daemon) resumeOfferFor(sessionName string, w WindowState) (resumeOffer,
 		return resumeOffer{}, false
 	}
 	hid := resumeHarnessOf(w)
-	argv, err := d.agentMatcher.registry.ResumeArgv(hid, w.AgentSessionID, resumeFlagsOf(w, hid))
+	argv, err := d.agentMatcher.registry.ResumeArgv(hid, w.AgentSessionID, resumeLaunchedOf(w, hid))
 	if err != nil {
 		return resumeOffer{}, false
 	}
@@ -277,7 +277,7 @@ func (d *Daemon) planResume(sess *Session, target string) (resumePlan, error) {
 		return resumePlan{window: w}, errResumeNothing
 	}
 	hid := resumeHarnessOf(w)
-	argv, err := d.agentMatcher.registry.ResumeArgv(hid, w.AgentSessionID, resumeFlagsOf(w, hid))
+	argv, err := d.agentMatcher.registry.ResumeArgv(hid, w.AgentSessionID, resumeLaunchedOf(w, hid))
 	if err != nil {
 		return resumePlan{window: w, harness: hid, sessionID: w.AgentSessionID}, err
 	}
@@ -377,7 +377,7 @@ func (d *Daemon) resumeConversation(cs *connState, sess *Session, harnessID, id 
 			Verb: "list-conversations", Command: "tuios call list-conversations",
 		})
 	}
-	argv, err := d.agentMatcher.registry.ResumeArgv(c.Harness, c.ID, c.Flags)
+	argv, err := d.agentMatcher.registry.ResumeArgv(c.Harness, c.ID, harness.Launched{Program: c.Program, Flags: c.Flags})
 	plan := resumePlan{harness: c.Harness, sessionID: c.ID, argv: argv, risky: d.agentMatcher.registry.RiskyFlags(c.Harness, argv)}
 	if err != nil {
 		return plan, d.resumeError(sess, plan, err)
@@ -410,7 +410,7 @@ func (d *Daemon) resumeConversation(cs *connState, sess *Session, harnessID, id 
 		}
 		w := &st.Windows[idx]
 		w.AgentSessionID, w.AgentSessionHarness = c.ID, c.Harness
-		w.AgentFlags = &KeptFlags{Harness: c.Harness, Flags: c.Flags}
+		w.AgentFlags = &KeptFlags{Harness: c.Harness, Program: c.Program, Flags: c.Flags}
 		return nil
 	})
 	if win.Unplaced && d.findTUIClient(sess.ID) != nil {

@@ -8,7 +8,7 @@
 # OSC 9;4 state 3 the way its published meaning already does, so the daemon's
 # own progress mapping covers it.
 
-schema_version = 1
+schema_version = 2
 id             = "kiro"
 display_name   = "Kiro"
 priority       = 50

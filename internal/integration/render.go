@@ -62,6 +62,10 @@ const (
 	AnchorHome = "home"
 	// AnchorRex is the folder of Rex's init.lua (RexConfigPath).
 	AnchorRex = "rex"
+	// AnchorOmarchyPlugin is the folder of the Omarchy bar widget plugin:
+	// OmarchyPluginDir, or the folder render was given, which the manifest
+	// names for its menu script.
+	AnchorOmarchyPlugin = "omarchy-plugin"
 )
 
 // RenderedFile is one file install writes or edits. Content is the JSON
@@ -95,27 +99,34 @@ func RenderRex(env Env, backend bool) Rendered {
 }
 
 // RenderOmarchy returns what OmarchyInstall writes: the bar widget plugin's
-// files, running tuios, and the menu file with only the tuios row. Turning
-// the widget on is for whoever places the files.
-func RenderOmarchy(env Env, tuios string) (Rendered, error) {
+// files, running tuios, and the menu file with only the tuios row. dir is the
+// folder the plugin is placed in, empty for OmarchyPluginDir; a declarative
+// configuration that builds the plugin into a folder of its own, linked at
+// OmarchyPluginDir, names that folder, since the manifest and the menu row
+// name the menu script by its full path. Turning the widget on is for whoever
+// places the files.
+func RenderOmarchy(env Env, tuios, dir string) (Rendered, error) {
 	out := Rendered{Harness: OmarchyID}
-	files := omarchyFiles(env, tuios)
+	if dir == "" {
+		dir = OmarchyPluginDir(env)
+	}
+	if !filepath.IsAbs(dir) {
+		return out, errfmt.Errorf("the plugin folder %q is not an absolute path", dir)
+	}
+	dir = filepath.Clean(dir)
+	files := omarchyFiles(dir, tuios)
 	names := make([]string, 0, len(files))
 	for name := range files {
 		names = append(names, name)
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		rel, err := filepath.Rel(env.Home, filepath.Join(OmarchyPluginDir(env), name))
-		if err != nil {
-			return out, err
-		}
 		out.Files = append(out.Files, RenderedFile{
-			Anchor: AnchorHome, Path: filepath.ToSlash(rel), Format: RenderFile,
+			Anchor: AnchorOmarchyPlugin, Path: name, Format: RenderFile,
 			Executable: name == omarchyMenuScript, Content: jsonOrText(RenderFile, files[name]),
 		})
 	}
-	menu, err := withOmarchyRow(nil, env)
+	menu, err := withOmarchyRow(nil, dir)
 	if err != nil {
 		return out, err
 	}

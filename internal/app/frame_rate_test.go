@@ -73,6 +73,11 @@ func (s *syncBuffer) String() string {
 // the current view at once, with the ticker running and with it stopped. A
 // release that renders some other way would leave every frame waiting for the
 // next tick again, with nothing else failing.
+//
+// No clock decides it. The running ticker is reset to an hour, so no tick can
+// come during the test, and the stopped one cannot tick at all: the frame can
+// only be the kick's. A frame still missing at the test's guard is one the
+// kick never wrote.
 func TestKickFlushWritesTheFrame(t *testing.T) {
 	in, inW := io.Pipe()
 	defer func() { _ = inW.Close() }()
@@ -93,46 +98,33 @@ func TestKickFlushWritesTheFrame(t *testing.T) {
 		<-done
 	}()
 
-	deadline := time.Now().Add(3 * time.Second)
 	for out.String() == "" {
-		if time.Now().After(deadline) {
-			t.Fatal("the program never wrote a frame")
-		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(time.Millisecond)
 	}
 	ticker := programTicker(p)
 	if ticker == nil {
 		t.Fatal("tea.Program has no ticker after its first frame")
 	}
-	time.Sleep(50 * time.Millisecond)
-	p.Send("kicked-frame")
-	time.Sleep(20 * time.Millisecond)
-	start := time.Now()
-	sendTick(ticker)
-	for !strings.Contains(out.String(), "kicked-frame") {
-		if time.Since(start) > 300*time.Millisecond {
-			t.Fatalf("one value on the ticker's channel did not write the frame within %v; output so far %q",
-				time.Since(start), out.String())
+	kickUntil := func(text string) {
+		t.Helper()
+		guard := time.Now().Add(30 * time.Second)
+		for !strings.Contains(out.String(), text) {
+			if time.Now().After(guard) {
+				t.Fatalf("no %s frame by the test's guard: a value on the ticker's channel did not write it", text)
+			}
+			sendTick(ticker)
+			time.Sleep(time.Millisecond)
 		}
-		time.Sleep(time.Millisecond)
 	}
+
+	ticker.Reset(time.Hour)
+	p.Send("kicked-frame")
+	kickUntil("kicked-frame")
 
 	if !setProgramFPS(p, 100) {
 		t.Fatal("setProgramFPS did not reach the fps field")
 	}
 	ticker.Stop()
-	time.Sleep(50 * time.Millisecond)
 	p.Send("stopped-frame")
-	time.Sleep(200 * time.Millisecond)
-	if strings.Contains(out.String(), "stopped-frame") {
-		t.Fatal("the frame went out with the ticker stopped and nothing sent; the test cannot tell a kick from a tick")
-	}
-	start = time.Now()
-	sendTick(ticker)
-	for !strings.Contains(out.String(), "stopped-frame") {
-		if time.Since(start) > 300*time.Millisecond {
-			t.Fatalf("one value on a stopped ticker's channel did not write the frame within %v", time.Since(start))
-		}
-		time.Sleep(time.Millisecond)
-	}
+	kickUntil("stopped-frame")
 }

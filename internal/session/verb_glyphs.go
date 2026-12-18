@@ -23,17 +23,15 @@ func (d *Daemon) verbListGlyphs(cs *connState, params json.RawMessage) (any, *ve
 	_, problems := theme.ReloadGlyphSets()
 
 	all := theme.AvailableGlyphSets()
-	glyphsDir, dirErr := theme.GetGlyphsDir()
+	glyphsDir := theme.GlyphsWriteDir()
 
 	out := map[string]any{
 		"type":       "glyph_set_list",
 		"total":      len(all),
 		"glyphs_dir": glyphsDir,
+		"glyph_dirs": theme.GlyphDirs(),
 		"sets":       all,
 		"roles":      glyphRoleNames(),
-	}
-	if dirErr != nil {
-		out["glyphs_dir_error"] = dirErr.Error()
 	}
 	if len(problems) > 0 {
 		out["problems"] = problems

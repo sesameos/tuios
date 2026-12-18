@@ -89,11 +89,14 @@ _: {
         # guard fails when a test wrote into them. A CI runner has system
         # terminfo (guestenv.PaneTerm keeps a TERM only when its entry
         # exists) and util-linux (tests start setsid); stdenv has neither.
-        # socat is the hook socket tool the integration tests pin and probe.
+        # socat is the hook socket tool the integration tests pin and probe;
+        # jujutsu is the jj the internal/gitstate tests run, which skip
+        # without it.
         go-test = gate "go-test" {
           inputs = [
             pkgs.util-linux
             pkgs.socat
+            pkgs.jujutsu
           ];
           run = ''
             home="$TMPDIR/home"

@@ -261,7 +261,7 @@ func TestDrainPendingOutputWaitsForTheWriter(t *testing.T) {
 	}
 }
 
-func floodPanes(t *testing.T, windows []*Window, flood int) (released time.Time) {
+func floodPanes(t *testing.T, windows []*Window, flood int) {
 	t.Helper()
 	releases := make([]func(), len(windows))
 	for i, w := range windows {
@@ -272,14 +272,12 @@ func floodPanes(t *testing.T, windows []*Window, flood int) (released time.Time)
 	for _, w := range windows {
 		sendLines(w, 2, flood+1)
 	}
-	released = time.Now()
 	for _, release := range releases {
 		release()
 	}
 	for _, w := range windows {
 		drainWithin(t, w, 10*time.Second)
 	}
-	return released
 }
 
 // TestFloodedDaemonPanesKeepTheirQueueForASecondAfterEveryFlood holds when a
@@ -288,43 +286,47 @@ func floodPanes(t *testing.T, windows []*Window, flood int) (released time.Time)
 // it again at every burst, and once it has stayed empty for a second it is
 // given back. The second flood checks that the same holds after the first
 // give-back, not only once in a pane's life.
+//
+// It reads what the queue records: its array length, and how long it was kept
+// idle before it was let go. No reading depends on when the test runs or what
+// else is on the heap.
 func TestFloodedDaemonPanesKeepTheirQueueForASecondAfterEveryFlood(t *testing.T) {
 	const panes = 10
 	const flood = 5000
-	const budget = 150_000
-	const kept = 100_000
-	const earlyBy = 600 * time.Millisecond
 
-	before := liveHeap()
 	windows := make([]*Window, panes)
 	for i := range windows {
 		windows[i] = memoryWindow(t, "reflood-"+strconv.Itoa(i), 12, 6, 1)
 	}
 	for round := 1; round <= 2; round++ {
-		released := floodPanes(t, windows, flood)
-		early := liveHeap()
-		if took := time.Since(released); took > earlyBy {
-			t.Fatalf("flood %d: the drain and the first reading took %v, more than the %v the check needs",
-				round, took, earlyBy)
+		floodPanes(t, windows, flood)
+		for i, w := range windows {
+			if slots, _ := w.outputQ.heldQueue(); slots <= outputQueueKeep {
+				t.Fatalf("flood %d: pane %d holds a queue of %d slots right after the drain, want the grown array "+
+					"kept until it has been empty for a second", round, i, slots)
+			}
 		}
-		time.Sleep(1500 * time.Millisecond)
-		late := liveHeap()
-		runtime.KeepAlive(windows)
-
-		heldEarly := (early - before) / panes
-		heldLate := (late - before) / panes
-		t.Logf("flood %d: a pane holds %d bytes right after the drain and %d bytes a second and a half later",
-			round, heldEarly, heldLate)
-		if heldEarly-heldLate < kept {
-			t.Fatalf("flood %d: a pane held %d bytes right after the drain and %d bytes 1.5s later, "+
-				"want the grown queue (at least %d bytes) kept until it has been empty for a second",
-				round, heldEarly, heldLate, kept)
-		}
-		if heldLate > budget {
-			t.Fatalf("flood %d: a pane holds %d bytes of live heap 1.5s after the drain, the budget is %d",
-				round, heldLate, budget)
+		guard := time.Now().Add(30 * time.Second)
+		for i, w := range windows {
+			var slots int
+			var idle time.Duration
+			for {
+				if slots, idle = w.outputQ.heldQueue(); slots <= outputQueueKeep {
+					break
+				}
+				if time.Now().After(guard) {
+					t.Fatalf("flood %d: pane %d still holds a queue of %d slots at the test's guard: it was never given back",
+						round, i, slots)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if idle < outputQueueTrimAfter {
+				t.Fatalf("flood %d: pane %d let its queue go after %v idle, want it kept for %v",
+					round, i, idle, outputQueueTrimAfter)
+			}
 		}
 	}
+	runtime.KeepAlive(windows)
 }
 
 // TestAWindowWithoutAnOutputQueueIgnoresQueuedOutput holds the windows not

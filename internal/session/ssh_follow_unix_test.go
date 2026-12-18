@@ -153,17 +153,22 @@ func TestOwnedSocketFollowsASafeSymlinkAncestor(t *testing.T) {
 }
 
 // ssh -G reads ~/.ssh/config, where a Match exec can start a child that keeps
-// ssh's output open. The lookup must still return at its timeout.
+// ssh's output open. The lookup must still return at its timeout. The fake
+// and its child sleep for a day, so only sshResolveTimeout can end the
+// lookup. The guard is far past it; a lookup the guard ended waited on them.
 func TestResolveSSHHostNameIsBounded(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "ssh")
-	script := "#!/bin/sh\nsleep 30 &\nsleep 30\n"
+	script := "#!/bin/sh\nsleep 86400 &\nsleep 86400\n"
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
-	got := resolveSSHHostName(remoteLogin{bin: bin, dest: "h"})
-	if took := time.Since(start); took > sshResolveTimeout+2*time.Second {
-		t.Fatalf("ssh -G took %v, want at most about %v", took, sshResolveTimeout)
+	done := make(chan string, 1)
+	go func() { done <- resolveSSHHostName(remoteLogin{bin: bin, dest: "h"}) }()
+	var got string
+	select {
+	case got = <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("ssh -G was still waiting at the test's guard: the lookup waited on the child")
 	}
 	if got != "" {
 		t.Fatalf("got %q from an ssh that printed nothing", got)

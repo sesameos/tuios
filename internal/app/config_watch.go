@@ -2,7 +2,6 @@ package app
 
 import (
 	"log"
-	"path/filepath"
 	"slices"
 	"sync"
 
@@ -50,9 +49,8 @@ func (h *configWatchHub) start() {
 		log.Printf("Config watcher unavailable, edits need a restart: %v", err)
 		return
 	}
-	dir := filepath.Dir(path)
 	w, err := config.NewWatcherWithOptions(path, h.deliver, config.WatcherOptions{
-		AssetDirs: []string{filepath.Join(dir, "themes"), filepath.Join(dir, "glyphs")},
+		AssetDirs: append(theme.ThemeDirs(), theme.GlyphDirs()...),
 		OnAssets:  h.reloadThemeFiles,
 	})
 	if err != nil {

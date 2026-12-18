@@ -1,12 +1,9 @@
 package text
 
 import (
-	"math"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"tuios.dev/sketch"
 )
@@ -15,9 +12,9 @@ import (
 // characters. wrap cuts such a word into many lines. When it measured the rest
 // of the word again after each cut, the cost grew with the square of the
 // length: 2.7 s for a quadrant axis label of 200k characters. Cutting does not
-// allocate, so the bound is on time. The test compares one draw of 200k
-// characters with eight draws of 25k characters (checkGrowth), which does not
-// depend on the speed of the machine.
+// allocate, so the bound is on the bytes width measures. The test compares one
+// draw of 200k characters with eight draws of 25k characters (checkGrowth):
+// the count is the same on any machine under any load.
 func TestLongWordStaysLinear(t *testing.T) {
 	if testing.Short() {
 		t.Skip("draws labels of 200k characters")
@@ -52,9 +49,9 @@ func TestLongWordStaysLinear(t *testing.T) {
 	}
 }
 
-func growth(t *testing.T, src func(n int) string, n, cols int) (ratio float64, small, large time.Duration) {
+func growth(t *testing.T, src func(n int) string, n, cols int) (ratio float64, small, large uint64) {
 	t.Helper()
-	const rounds, scale = 5, 8
+	const scale = 8
 	parse := func(src string) *sketch.Diagram {
 		d, err := sketch.Parse(src, sketch.ParseOptions{Limit: 1 << 20})
 		if err != nil {
@@ -63,20 +60,14 @@ func growth(t *testing.T, src func(n int) string, n, cols int) (ratio float64, s
 		return d
 	}
 	ds, dl := parse(src(n/scale)), parse(src(n))
-	draw := func(d *sketch.Diagram, times int) time.Duration {
-		runtime.GC()
-		start := time.Now()
-		for range times {
-			_, _ = Draw(d, Options{Cols: cols})
-		}
-		return time.Since(start)
+	measured := func(d *sketch.Diagram) uint64 {
+		before := widthMeasured.Load()
+		_, _ = Draw(d, Options{Cols: cols})
+		return widthMeasured.Load() - before
 	}
-	draw(ds, 1)
-	draw(dl, 1)
-	small, large = time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
-	for range rounds {
-		small = min(small, draw(ds, scale))
-		large = min(large, draw(dl, 1))
+	small, large = scale*measured(ds), measured(dl)
+	if small == 0 {
+		t.Fatalf("drawing %d characters measured no bytes, so the bound measures nothing", n/scale)
 	}
 	return float64(large) / float64(small), small, large
 }
@@ -85,8 +76,9 @@ func checkGrowth(t *testing.T, src func(n int) string, n, cols int) {
 	t.Helper()
 	const bound = 3
 	ratio, small, large := growth(t, src, n, cols)
+	t.Logf("8 draws of %d characters measured %d bytes, 1 draw of %d characters %d; ratio %.2f", n/8, small, n, large, ratio)
 	if ratio > bound {
-		t.Errorf("8 draws of %d characters: %v, 1 draw of %d characters: %v; ratio %.1f, want at most %d (linear is about 1, quadratic about 8)", n/8, small, n, large, ratio, bound)
+		t.Errorf("8 draws of %d characters measured %d bytes, 1 draw of %d characters %d; ratio %.1f, want at most %d (linear is about 1, quadratic about 8)", n/8, small, n, large, ratio, bound)
 	}
 }
 

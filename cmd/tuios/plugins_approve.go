@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
@@ -49,6 +48,8 @@ func approvePlugin(out io.Writer, id string, allow, admin, yes bool) error {
 		return errfmt.Errorf("the manifest of %s cannot be read: %s", id, e.Err.Msg)
 	case e.Plugin.Format != herdrplugin.FormatTuios:
 		return errfmt.Errorf("%s is a herdr plugin. Only a tuios plugin needs an approval. Run tuios plugins enable %s", id, id)
+	case e.Plugin.Approval == herdrplugin.ApprovalDeclared:
+		return errfmt.Errorf("a system or Nix configuration provides %s in %s and approves it. Nothing was changed. Change that configuration", id, e.Plugin.PluginRoot)
 	}
 	p := e.Plugin
 	if allow && slices.Contains(p.Grants, "admin") && !admin {
@@ -103,7 +104,7 @@ func approvePlugin(out io.Writer, id string, allow, admin, yes bool) error {
 		return err
 	}
 	if !running {
-		dirs := herdrplugin.DefaultDirs(pluginsConfigPathOrEmpty(), nil)
+		dirs := herdrplugin.DefaultDirs(nil)
 		if allow {
 			err = herdrplugin.Approve(dirs.ApprovalsPath(), p, p.Trust, admin)
 		} else {
@@ -124,12 +125,4 @@ func approvePlugin(out io.Writer, id string, allow, admin, yes bool) error {
 		fmt.Fprintf(out, "You allowed %s on this machine. It starts with the next tuios daemon.\n", id)
 	}
 	return nil
-}
-
-func pluginsConfigPathOrEmpty() string {
-	p, err := pluginsConfigPath()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(p)
 }

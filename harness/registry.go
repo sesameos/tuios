@@ -13,6 +13,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 //go:generate go run gen.go
@@ -87,6 +89,14 @@ var _ error = LoadError{}
 // can copy the file (the bundled copies live in the manifests folder of this module).
 // Manifest.Source reports the replacement, so a diagnostic can say which file
 // is in force. Later directories win over earlier ones.
+//
+// A value that is not a rule list changes without a copy: a drop-in,
+// <dir>/<id>.d/*.toml, holds only a [launch] table and sets the keys it
+// names on manifest id, as a systemd drop-in does on a unit. Drop-ins apply
+// after every whole file, in directory order and then file name order, so a
+// Nix module can set [launch] program to a store path in one line. A drop-in
+// with another table or key, or for an id no manifest has, is a LoadError and
+// changes nothing.
 func Load(dirs ...string) (*Registry, []LoadError) {
 	byID := map[string]*Manifest{}
 	var errs []LoadError
@@ -132,6 +142,7 @@ func Load(dirs ...string) (*Registry, []LoadError) {
 			byID[m.ID] = m
 		}
 	}
+	errs = append(errs, applyDropIns(byID, dirs)...)
 
 	r := &Registry{manifests: make([]*Manifest, 0, len(byID))}
 	for _, m := range byID {
@@ -145,6 +156,51 @@ func Load(dirs ...string) (*Registry, []LoadError) {
 	})
 	errs = append(errs, r.dropTakenAliases()...)
 	return r, errs
+}
+
+const dropInSuffix = ".d"
+
+func applyDropIns(byID map[string]*Manifest, dirs []string) []LoadError {
+	var errs []LoadError
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		files, err := filepath.Glob(filepath.Join(dir, "*"+dropInSuffix, "*.toml"))
+		if err != nil {
+			continue
+		}
+		sort.Strings(files)
+		for _, f := range files {
+			id := strings.TrimSuffix(filepath.Base(filepath.Dir(f)), dropInSuffix)
+			if err := applyDropIn(byID[id], id, f); err != nil {
+				errs = append(errs, LoadError{Source: f, Err: err})
+			}
+		}
+	}
+	return errs
+}
+
+func applyDropIn(m *Manifest, id, file string) error {
+	if m == nil {
+		return errorf("%s: no manifest has the id %q, so its drop-in changes nothing", file, id)
+	}
+	data, err := os.ReadFile(file) //nolint:gosec // a path the user chose to put manifests in
+	if err != nil {
+		return err
+	}
+	launch := m.Launch
+	doc := struct {
+		Launch *Launch `toml:"launch"`
+	}{Launch: &launch}
+	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&doc); err != nil {
+		return errorf("%s: a drop-in holds only a [launch] table: %w", file, err)
+	}
+	if err := launch.normalize(); err != nil {
+		return errorf("%s: manifest %q launch: %w", file, id, err)
+	}
+	m.Launch = launch
+	return nil
 }
 
 func (r *Registry) dropTakenAliases() []LoadError {
@@ -316,9 +372,13 @@ func (r *Registry) Resolve(name string) (m *Manifest, command string, ok bool) {
 	return nil, "", false
 }
 
-// Command is the program name that starts this harness: the first argv0 the
-// manifest detects it under, or the first comm when it names no argv0.
+// Command is the program that starts this harness: [launch] program, else
+// the first argv0 the manifest detects it under, or the first comm when it
+// names no argv0. A new agent runs it, and a resume runs it with Resume.Args.
 func (m *Manifest) Command() string {
+	if m.Launch.Program != "" {
+		return m.Launch.Program
+	}
 	if len(m.Detect.Argv0) > 0 {
 		return m.Detect.Argv0[0]
 	}

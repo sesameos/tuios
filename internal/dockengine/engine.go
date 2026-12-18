@@ -105,6 +105,8 @@ type Engine struct {
 	wakes atomic.Int64
 
 	eventDue map[string]time.Time
+
+	timeout time.Duration
 }
 
 const dockEngineUpdateBuffer = 64
@@ -152,6 +154,7 @@ func New(comps []*Component, folder func(RailContext) string) *Engine {
 		ctx:      ctx,
 		cancel:   cancel,
 		eventDue: map[string]time.Time{},
+		timeout:  config.DockCustomTimeout,
 	}
 	for _, in := range comps {
 		if _, dup := e.comps[in.Name]; dup {
@@ -582,7 +585,7 @@ func (e *Engine) runOnce(c *Component) {
 	command := c.Command
 	e.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(e.ctx, config.DockCustomTimeout)
+	ctx, cancel := context.WithTimeout(e.ctx, e.timeout)
 	defer cancel()
 
 	// #nosec G204 - the command is the user's own config, run as the user, on
@@ -610,7 +613,7 @@ func (e *Engine) runOnce(c *Component) {
 		update.Text = text(out.buf[:min(len(out.buf), config.DockCustomMaxOutput)])
 	case ctx.Err() == context.DeadlineExceeded:
 		update.Exit = -1
-		update.Err = fmt.Sprintf("timed out after %s", config.DockCustomTimeout)
+		update.Err = fmt.Sprintf("timed out after %s", e.timeout)
 	case err != nil:
 		update.Exit = 1
 		if exit, ok := err.(*exec.ExitError); ok {

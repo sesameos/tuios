@@ -10,10 +10,15 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// SchemaVersion is the manifest format this build understands. A manifest
-// naming a different version fails to load by name rather than being skipped:
-// a detection registry that silently ignores files rots without anyone noticing.
-const SchemaVersion = 1
+// SchemaVersion is the manifest format this build writes. Version 2 names the
+// program once, in [launch] program, and gives [resume] args without it.
+// Version 1, whose [resume] argv starts with the program, still loads. A
+// manifest naming any other version fails to load by name rather than being
+// skipped: a detection registry that silently ignores files rots without
+// anyone noticing.
+const SchemaVersion = 2
+
+const schemaV1 = 1
 
 // Manifest describes one harness.
 type Manifest struct {
@@ -311,9 +316,9 @@ func parseManifest(name string, data []byte) (*Manifest, error) {
 	if err := toml.Unmarshal(data, &m); err != nil {
 		return nil, errorf("%s: %w", name, err)
 	}
-	if m.SchemaVersion != SchemaVersion {
-		return nil, errorf("%s: schema_version %d, this build understands %d",
-			name, m.SchemaVersion, SchemaVersion)
+	if m.SchemaVersion != SchemaVersion && m.SchemaVersion != schemaV1 {
+		return nil, errorf("%s: schema_version %d, this build understands %d and %d",
+			name, m.SchemaVersion, schemaV1, SchemaVersion)
 	}
 	if m.ID = strings.TrimSpace(m.ID); m.ID == "" {
 		return nil, errorf("%s: no id", name)
@@ -363,8 +368,16 @@ func parseManifest(name string, data []byte) (*Manifest, error) {
 	if err := m.Input.normalize(); err != nil {
 		return nil, errorf("%s: manifest %q input: %w", name, m.ID, err)
 	}
-	if err := m.Resume.normalize(); err != nil {
+	program, err := m.Resume.normalize(m.SchemaVersion)
+	if err != nil {
 		return nil, errorf("%s: manifest %q resume: %w", name, m.ID, err)
+	}
+	if program != "" {
+		if m.Launch.Program != "" && strings.TrimSpace(m.Launch.Program) != program {
+			return nil, errorf("%s: manifest %q: [launch] program %q and [resume] argv %q each names the program; write it once in [launch] program",
+				name, m.ID, m.Launch.Program, program)
+		}
+		m.Launch.Program = program
 	}
 	if err := m.Launch.normalize(); err != nil {
 		return nil, errorf("%s: manifest %q launch: %w", name, m.ID, err)

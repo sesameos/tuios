@@ -162,10 +162,14 @@ func restartFailure(rep *restartReport, opts restartOptions) error {
 
 func planRestart() *restartReport {
 	rep := &restartReport{Step: restartplan.StepPlan}
-	bin, ver, err := release.NewestInstalled()
+	declared := config.DeclaredDaemonBinary()
+	bin, ver, err := release.NewestInstalled(declared)
 	if err != nil {
 		rep.Error = "tuios could not find its own binary: " + err.Error() + "."
 		rep.Fix = "install tuios again, or put it on PATH."
+		if declared != "" {
+			rep.Fix = "fix [daemon] binary in the configuration that declares it."
+		}
 		return rep
 	}
 	rep.Binary = bin
@@ -210,7 +214,7 @@ func resumableAgents(sessionName string, live map[string]string) []syncAgent {
 	if err != nil || st == nil {
 		return nil
 	}
-	reg, _ := harness.Load(harness.UserDir())
+	reg, _ := harness.Load(harness.Dirs()...)
 	var out []syncAgent
 	for _, w := range st.Windows {
 		name, ok := live[w.ID]
@@ -218,7 +222,7 @@ func resumableAgents(sessionName string, live map[string]string) []syncAgent {
 			continue
 		}
 		h := cmp.Or(w.AgentSessionHarness, w.AgentHarness)
-		if _, err := reg.ResumeArgv(h, w.AgentSessionID, nil); err != nil {
+		if _, err := reg.ResumeArgv(h, w.AgentSessionID, harness.Launched{}); err != nil {
 			continue
 		}
 		out = append(out, syncAgent{Window: name, Harness: h})

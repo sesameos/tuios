@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/charmbracelet/colorprofile"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -25,24 +24,18 @@ import (
 // one letter searched for that letter, is a heavy case with a match at
 // every byte, not the most matches a held line can hold.
 //
-// The budget is wall time: no count stands in for this CPU. It is the
-// fastest of 5 runs, because load only adds time, and it is skipped under
-// -race and -short. On go1.27.3 at 200x60 the draw took 2.2 to 3.1 s
-// before the matches were lit in one walk along the line, and about 70 ms
-// after. The ceiling of 300 ms is about 4x above the second and 7x under the
-// first, so a shared runner can slow the fixed code a few times without
-// reaching it.
+// The budget counts the bytes quickLookLightMatches measures for widths,
+// which no machine load changes. Each drawn row lights its matches in one
+// walk along the line, so a row measures at most about the line's length,
+// and a draw at most twice the line's length for each row it draws. Before
+// the one walk, each match measured the whole line up to itself, about
+// half the line's length squared on one row: on go1.27.3 at 200x60 that
+// draw took 2.2 to 3.1 s, against about 70 ms after, and a timed ceiling of
+// 300 ms between the two failed only by chance of load.
 //
-// The matches must still be lit: after the timed runs, the drawn panel is
-// read back into cells, and a code row carries the accent ground on every
-// letter it shows.
+// The matches must still be lit: the drawn panel is read back into cells,
+// and a code row carries the accent ground on every letter it shows.
 func TestQuickLookLightsMatchesInLinearTime(t *testing.T) {
-	if testing.Short() {
-		t.Skip("timing budget")
-	}
-	if raceEnabled {
-		t.Skip("timings are not meaningful under -race")
-	}
 	was := theme.ColorProfile()
 	theme.SetColorProfile(colorprofile.TrueColor)
 	t.Cleanup(func() { theme.SetColorProfile(was) })
@@ -55,18 +48,19 @@ func TestQuickLookLightsMatchesInLinearTime(t *testing.T) {
 		target: target, kind: "text", size: int64(len(line)), lines: []string{line},
 	}}
 
-	const ceiling = 300 * time.Millisecond
-	var content string
-	best := time.Duration(1<<63 - 1)
-	for range 5 {
-		m.quickLook.framed = quickLookFrame{}
-		start := time.Now()
-		content, _, _ = m.renderQuickLook()
-		best = min(best, time.Since(start))
+	m.quickLook.framed = quickLookFrame{}
+	before := QuickLookLightMeasuredBytes()
+	content, _, _ := m.renderQuickLook()
+	measured := QuickLookLightMeasuredBytes() - before
+	rows := m.quickLook.bodyRows
+	limit := uint64(2 * len(line) * rows)
+	t.Logf("a draw of %d rows of a %d-byte line searched for %q measured %d bytes (limit %d)", rows, len(line), "a", measured, limit)
+	if rows == 0 || measured == 0 {
+		t.Fatalf("the draw lit nothing: %d rows, %d bytes measured", rows, measured)
 	}
-	t.Logf("fastest of 5 draws of a %d-byte line searched for %q: %v", len(line), "a", best)
-	if best > ceiling {
-		t.Errorf("drawing a wrapped %d-byte line searched for %q took %v at best, want at most %v", len(line), "a", best, ceiling)
+	if measured > limit {
+		t.Errorf("drawing %d rows of a wrapped %d-byte line searched for %q measured %d bytes, want at most %d (twice the line for each row)",
+			rows, len(line), "a", measured, limit)
 	}
 
 	flat := func(c color.Color) string {

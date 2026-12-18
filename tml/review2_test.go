@@ -8,27 +8,19 @@ import (
 	"time"
 )
 
-const deadline = 200 * time.Millisecond
+const hangAfter = 20 * time.Second
 
-func within(t *testing.T, name string, f func()) {
+func within(t *testing.T, name string, maxAllocs float64, f func()) {
 	t.Helper()
-	start := time.Now()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		f()
-	}()
+	done := make(chan float64, 1)
+	go func() { done <- testing.AllocsPerRun(1, f) }()
 	select {
-	case <-done:
-	case <-time.After(20 * deadline):
-		t.Fatalf("%s is still running after %v", name, 20*deadline)
-	}
-	limit := deadline
-	if raceEnabled {
-		limit = 10 * deadline
-	}
-	if took := time.Since(start); took > limit {
-		t.Errorf("%s took %v, past the %v deadline", name, took, limit)
+	case n := <-done:
+		if n > maxAllocs {
+			t.Errorf("%s allocated %.0f heap objects, past its bound of %.0f", name, n, maxAllocs)
+		}
+	case <-time.After(hangAfter):
+		t.Fatalf("%s is still running after %v", name, hangAfter)
 	}
 }
 
@@ -38,10 +30,15 @@ func nested(depth int) string {
 
 // Critical: SanitizeValue sanitized a dirty child twice per level. 24
 // levels around one ESC took 3.5 s.
+//
+// The bounds count heap allocations, which do not change with the machine's
+// load as wall-clock time does: about 8 per level for a patch and 16 for
+// Check, measured, so a bound linear in the depth with headroom fails on any
+// work that grows faster than the input, as doubling per level does.
 func TestVerifyDeepSanitize(t *testing.T) {
 	for _, depth := range []int{40, 5000} {
 		v := nested(depth)
-		within(t, fmt.Sprintf("patch at depth %d", depth), func() {
+		within(t, fmt.Sprintf("patch at depth %d", depth), float64(12*depth+200), func() {
 			s, _ := NewStore(nil, nil)
 			ops, err := DecodePatch([]byte(`[{"op":"add","path":"/x","value":`+v+`}]`), nil)
 			if err != nil {
@@ -51,7 +48,7 @@ func TestVerifyDeepSanitize(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
-		within(t, fmt.Sprintf("Check at depth %d", depth), func() {
+		within(t, fmt.Sprintf("Check at depth %d", depth), float64(24*depth+400), func() {
 			if _, _, err := Check([]byte(`<tml version="1"><state>{"x":`+v+`}</state></tml>`), nil); err != nil {
 				t.Fatal(err)
 			}
@@ -61,7 +58,7 @@ func TestVerifyDeepSanitize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	within(t, "Eval of an object literal at depth 40", func() {
+	within(t, "Eval of an object literal at depth 40", 400, func() {
 		if _, err := e.Eval(&Env{Vars: map[string]any{"state": map[string]any{"e": "\x1b"}}}); err != nil {
 			t.Fatal(err)
 		}
@@ -101,7 +98,7 @@ func TestVerifyJoinCharged(t *testing.T) {
 		t.Fatal(err)
 	}
 	e, _ := ParseExpr("[" + strings.TrimSuffix(strings.Repeat("join(state.z,''),", 230), ",") + "]")
-	within(t, "join over nulls", func() {
+	within(t, "join over nulls", 32, func() {
 		if _, err := e.Eval(&Env{Vars: map[string]any{"state": s.State()}}); !errors.Is(err, ErrBudget) {
 			t.Errorf("got %v, want ErrBudget", err)
 		}
@@ -117,9 +114,10 @@ func TestVerifyResultScanCharged(t *testing.T) {
 	}
 	for _, src := range []string{"state.s", "[state.s,state.s,state.s,state.s]", "{a: state.s}"} {
 		e, _ := ParseExpr(src)
-		b := NewBudget()
 		n := 0
-		within(t, src+" until the frame budget is spent", func() {
+		within(t, src+" until the frame budget is spent", 32, func() {
+			b := NewBudget()
+			n = 0
 			for n < 100000 {
 				if _, err := e.Eval(&Env{Vars: map[string]any{"state": s.State()}, Budget: b}); err != nil {
 					break
@@ -300,7 +298,7 @@ func TestVerifyExprShapes(t *testing.T) {
 		"plus":     strings.Repeat("1+", 2000) + "1",
 		"members":  "state" + strings.Repeat(".a", 2000),
 	} {
-		within(t, name, func() {
+		within(t, name, float64(4*len(src)+64), func() {
 			if e, err := ParseExpr(src); err == nil {
 				_, _ = e.Eval(nil)
 			}

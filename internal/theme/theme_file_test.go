@@ -19,7 +19,7 @@ func writeThemeDir(t *testing.T, files map[string]string) (loaded, problems []st
 			t.Fatal(err)
 		}
 	}
-	loaded, problems, err := readCustomThemes(dir)
+	loaded, problems, err := readCustomThemes([]string{dir})
 	if err != nil {
 		t.Fatal(err)
 	}

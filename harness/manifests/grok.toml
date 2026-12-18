@@ -14,7 +14,7 @@
 # published meaning already does ("4;1;-1" busy, "4;0;0" idle), so the
 # daemon's own progress mapping covers them.
 
-schema_version = 1
+schema_version = 2
 id             = "grok"
 display_name   = "Grok"
 aliases        = ["grok-cli"]
@@ -148,5 +148,5 @@ bracketed_paste = true
 source          = "default: Enter sends CR in raw mode; not measured"
 
 [resume]
-argv   = ["grok", "--resume", "{session_id}"]
+args   = ["--resume", "{session_id}"]
 source = "herdr src/agent_resume.rs; not measured"

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -295,19 +296,28 @@ func TestRequireIfState(t *testing.T) {
 	}
 }
 
+// TestAgentHookGivesUpAtTheDeadline: the dial takes two seconds and the hook
+// has 50ms. The run is in a synctest bubble, so the moment it returns is exact.
+// The abandoned dial is a goroutine of the bubble, and a bubble ends only when
+// every goroutine in it has, so the test lets its sleep run out, which takes
+// no real time.
 func TestAgentHookGivesUpAtTheDeadline(t *testing.T) {
-	h := &hookRun{env: map[string]string{"TUIOS_PANE_ID": "w1"}, dialWait: 2 * time.Second}
-	start := time.Now()
-	h.run(t, Options{Timeout: 50 * time.Millisecond}, `{"hook_event_name":"AfterAgent","session_id":"g"}`, "gemini-cli")
-	if el := time.Since(start); el > time.Second {
-		t.Fatalf("the hook took %v with a stuck daemon", el)
-	}
-	if h.stdout.String() != "{}\n" {
-		t.Fatalf("Gemini CLI got %q on stdout, want an empty object", h.stdout.String())
-	}
-	if !strings.Contains(h.stderr.String(), "gave up") {
-		t.Fatalf("explain: %s", h.stderr.String())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := &hookRun{env: map[string]string{"TUIOS_PANE_ID": "w1"}, dialWait: 2 * time.Second}
+		start := time.Now()
+		h.run(t, Options{Timeout: 50 * time.Millisecond}, `{"hook_event_name":"AfterAgent","session_id":"g"}`, "gemini-cli")
+		if took := time.Since(start); took != 50*time.Millisecond {
+			t.Fatalf("the hook took %v with a stuck daemon, want its 50ms timeout", took)
+		}
+		if h.stdout.String() != "{}\n" {
+			t.Fatalf("Gemini CLI got %q on stdout, want an empty object", h.stdout.String())
+		}
+		if !strings.Contains(h.stderr.String(), "gave up") {
+			t.Fatalf("explain: %s", h.stderr.String())
+		}
+		time.Sleep(h.dialWait)
+		synctest.Wait()
+	})
 }
 
 func TestAgentHookReadsTheCodexNotifyArgument(t *testing.T) {

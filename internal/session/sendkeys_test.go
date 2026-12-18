@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -165,6 +166,10 @@ func TestWindowNameBeatsTitle(t *testing.T) {
 // and gives up, reporting it unplaced, when no client ever does. A program
 // started before the client sized the pane got a resize while it drew, and
 // glow's pager drew a blank screen for good.
+//
+// The waits run in a synctest bubble, so the moment each returns is exact: the
+// unplaced window at its 100ms limit, and the placed one when the placement
+// lands 50ms in plus placeSettle, not at its 2s limit.
 func TestNewWindowWaitsForTheClientToPlaceIt(t *testing.T) {
 	d, sess := newTestDaemonSession(t)
 	win, err := sess.AddDaemonWindowWith(NewWindowOptions{Name: "docs"}, func(string) {})
@@ -174,26 +179,32 @@ func TestNewWindowWaitsForTheClientToPlaceIt(t *testing.T) {
 	if !win.Unplaced {
 		t.Fatal("a window the daemon made is not marked unplaced")
 	}
-	if d.awaitPlacement(sess, win.ID, win.PTYID, 100*time.Millisecond) {
-		t.Error("awaitPlacement reported a window nobody placed as placed")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		if d.awaitPlacement(sess, win.ID, win.PTYID, 100*time.Millisecond) {
+			t.Error("awaitPlacement reported a window nobody placed as placed")
+		}
+		if took := time.Since(start); took != 100*time.Millisecond {
+			t.Errorf("awaitPlacement gave up after %v, want its 100ms limit", took)
+		}
 
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		_ = sess.mutateState(func(state *SessionState) error {
-			for i := range state.Windows {
-				if state.Windows[i].ID == win.ID {
-					state.Windows[i].Unplaced = false
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			_ = sess.mutateState(func(state *SessionState) error {
+				for i := range state.Windows {
+					if state.Windows[i].ID == win.ID {
+						state.Windows[i].Unplaced = false
+					}
 				}
-			}
-			return nil
-		})
-	}()
-	start := time.Now()
-	if !d.awaitPlacement(sess, win.ID, win.PTYID, 2*time.Second) {
-		t.Fatal("awaitPlacement never saw the window placed")
-	}
-	if took := time.Since(start); took > time.Second {
-		t.Errorf("awaitPlacement took %v after the window was placed", took)
-	}
+				return nil
+			})
+		}()
+		start = time.Now()
+		if !d.awaitPlacement(sess, win.ID, win.PTYID, 2*time.Second) {
+			t.Fatal("awaitPlacement never saw the window placed")
+		}
+		if took, want := time.Since(start), 50*time.Millisecond+placeSettle; took != want {
+			t.Errorf("awaitPlacement returned after %v, want %v: the placement plus the settle", took, want)
+		}
+	})
 }

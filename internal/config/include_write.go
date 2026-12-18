@@ -222,10 +222,44 @@ type layerWriter struct {
 	canWrite map[int]bool
 	changes  map[int][]configChange
 	order    []int
+	created  int
 }
 
 func newLayerWriter(lc *LayeredConfig) *layerWriter {
-	return &layerWriter{lc: lc, canWrite: map[int]bool{}, changes: map[int][]configChange{}}
+	return &layerWriter{lc: lc, canWrite: map[int]bool{}, changes: map[int][]configChange{}, created: -1}
+}
+
+func (w *layerWriter) createAbsent() int {
+	if w.created >= 0 || len(w.lc.absent) == 0 {
+		return -1
+	}
+	a := w.lc.absent[len(w.lc.absent)-1]
+	if !a.layer.Writable() {
+		return -1
+	}
+	layers := slices.Clone(w.lc.Layers)
+	w.lc.Layers = slices.Insert(layers, a.at, a.layer)
+	shift := func(i int) int {
+		if i >= a.at {
+			return i + 1
+		}
+		return i
+	}
+	canWrite := make(map[int]bool, len(w.canWrite)+1)
+	for i, ok := range w.canWrite {
+		canWrite[shift(i)] = ok
+	}
+	canWrite[a.at] = true
+	changes := make(map[int][]configChange, len(w.changes))
+	for i, chs := range w.changes {
+		changes[shift(i)] = chs
+	}
+	for n, i := range w.order {
+		w.order[n] = shift(i)
+	}
+	w.canWrite, w.changes, w.created = canWrite, changes, a.at
+	w.lc.merged = nil
+	return a.at
 }
 
 func (w *layerWriter) writable(i int) bool {
@@ -243,7 +277,7 @@ func (w *layerWriter) lastWritable() int {
 			return i
 		}
 	}
-	return -1
+	return w.createAbsent()
 }
 
 func (w *layerWriter) holders(path []string) []int {
@@ -314,6 +348,12 @@ func (w *layerWriter) target(path []string, note *WriteNote) (int, error) {
 	if t < 0 {
 		return -1, errNoWritableFile
 	}
+	if t == w.created {
+		holders = w.holders(path)
+		if len(holders) > 0 {
+			owner = holders[len(holders)-1]
+		}
+	}
 	if len(holders) > 0 && t < holders[len(holders)-1] {
 		return -1, errfmt.Errorf("tuios cannot save %s. %s sets it, and tuios cannot write that file. Change it there", displayKey(path), displayPath(w.lc.Main, w.lc.Layers[holders[len(holders)-1]].Path))
 	}
@@ -342,6 +382,9 @@ func (w *layerWriter) planDelete(ch configChange, note *WriteNote) error {
 	}
 	entry := tombstoneFor(ch.path[len(ch.path)-1])
 	t := w.lastWritable()
+	if t >= 0 && t == w.created {
+		holders = w.holders(ch.path)
+	}
 	if t < 0 || t < holders[len(holders)-1] {
 		return errfmt.Errorf("tuios cannot remove %s. A file that tuios cannot write sets it. Remove it there", displayKey(ch.path))
 	}
@@ -368,9 +411,15 @@ func (w *layerWriter) flush(note *WriteNote) error {
 			continue
 		}
 		layer := w.lc.Layers[i]
-		out, _, ok, err := editFile(layer.Data, w.changes[i])
+		out, want, ok, err := editFile(layer.Data, w.changes[i])
 		if err != nil {
 			return errfmt.Errorf("failed to parse %s: %w", layer.Path, err)
+		}
+		if !ok && i == w.created {
+			if out, err = marshalTable(want); err != nil {
+				return errfmt.Errorf("failed to write %s: %w", layer.Path, err)
+			}
+			ok = true
 		}
 		if ok {
 			ready = append(ready, planned{i, out})

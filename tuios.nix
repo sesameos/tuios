@@ -1,5 +1,10 @@
 { pkgs, ... }:
 
+let
+  canRun = pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform;
+  shellIntegrationDir = "share/tuios/shell-integration";
+  rexLua = "share/tuios/rex/tuios.lua";
+in
 pkgs.buildGo127Module rec {
   pname = "tuios";
   # The version is the newest docs/release-notes/vX.Y.Z.md in the tree. Each
@@ -35,14 +40,30 @@ pkgs.buildGo127Module rec {
   # branch names.
   nativeCheckInputs = [ pkgs.git ];
 
-  nativeBuildInputs = [ pkgs.installShellFiles ];
+  nativeBuildInputs = [
+    pkgs.installShellFiles
+    pkgs.jq
+  ];
 
-  postInstall = pkgs.lib.optionalString (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
+  # The shell integration scripts and Rex's tuios.lua are written by the
+  # binary that judges them (tuios shell-integration write, tuios integration
+  # render rex), so they are always this build's; lib.configure names them as
+  # [shell] integration_dir and [rex] lua. jq -j writes the rendered text
+  # exactly, with no newline of its own. A cross build cannot run the binary,
+  # so it has neither and claims neither.
+  postInstall = pkgs.lib.optionalString canRun ''
     installShellCompletion --cmd tuios \
       --bash <($out/bin/tuios completion bash) \
       --zsh <($out/bin/tuios completion zsh) \
       --fish <($out/bin/tuios completion fish)
+    $out/bin/tuios shell-integration write "$out/${shellIntegrationDir}"
+    mkdir -p "$out/$(dirname ${rexLua})"
+    HOME="$TMPDIR" $out/bin/tuios integration render rex \
+      | jq -j '.files[] | select(.path == "tuios.lua") | .content' > "$out/${rexLua}"
+    test -s "$out/${rexLua}"
   '';
+
+  passthru = pkgs.lib.optionalAttrs canRun { inherit shellIntegrationDir rexLua; };
 
   # tuios --version reports the release rather than "dev". Release archives
   # spell the version without the v, and so does this.

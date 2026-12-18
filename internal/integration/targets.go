@@ -23,7 +23,7 @@ import (
 	"github.com/Gaurav-Gosain/tuios/internal/tarpack"
 )
 
-//go:generate go run ../tarpack/gen.go assets.tar.gz assets
+//go:generate go run ../tarpack/gen.go assets.tar.gz assets assets/omarchy/tuios.agents=../../integrations/omarchy/tuios.agents assets/rex/tuios.lua=../../integrations/rex/tuios.lua
 
 //go:embed assets.tar.gz
 var assetArchive []byte
@@ -58,20 +58,83 @@ type Env struct {
 	// through (DetectHookSocket), nil for none: the hooks then start tuios
 	// for each event.
 	HookSocket func() string
+	// Sources reports where a harness, by canonical id, loads a declared
+	// integration: its [agents.integrations.NAME] table. Nil declares none.
+	Sources func(harnessID string) config.IntegrationSources
+	// RexLua reports [rex] lua: the tuios.lua a configuration loads into Rex.
+	// Nil or empty declares none.
+	RexLua func() string
 }
+
+var systemConfig = sync.OnceValue(func() *config.UserConfig {
+	cfg, err := config.LoadExistingUserConfig()
+	if err != nil {
+		return nil
+	}
+	return cfg
+})
 
 var systemHookSocket = sync.OnceValue(func() string {
 	setting := config.HookSocketAuto
-	if cfg, err := config.LoadExistingUserConfig(); err == nil && cfg != nil {
+	if cfg := systemConfig(); cfg != nil {
 		setting = cfg.Agents.HookSocket
 	}
 	return ChooseHookSocket(setting, exec.LookPath)
 })
 
+var systemSources = sync.OnceValue(func() map[string]config.IntegrationSources {
+	cfg := systemConfig()
+	if cfg == nil {
+		return nil
+	}
+	return IntegrationSourcesByID(cfg.Agents.Integrations)
+})
+
+// IntegrationSourcesByID keys [agents.integrations.NAME] tables by canonical
+// harness id, so a table named by an alias (claude) applies to its harness
+// (claude-code). A name that is no harness is left out.
+func IntegrationSourcesByID(tables map[string]config.IntegrationSources) map[string]config.IntegrationSources {
+	out := map[string]config.IntegrationSources{}
+	for name, src := range tables {
+		if id, ok := Canonical(name); ok {
+			out[id] = src
+		}
+	}
+	return out
+}
+
 // SystemEnv is the running process's own environment.
 func SystemEnv() Env {
 	home, _ := os.UserHomeDir()
-	return Env{Home: home, Getenv: os.Getenv, LookPath: exec.LookPath, HookSocket: systemHookSocket}
+	return Env{
+		Home: home, Getenv: os.Getenv, LookPath: exec.LookPath, HookSocket: systemHookSocket,
+		Sources: func(id string) config.IntegrationSources { return systemSources()[id] },
+		RexLua:  systemRexLua,
+	}
+}
+
+func systemRexLua() string {
+	if cfg := systemConfig(); cfg != nil {
+		return cfg.Rex.Lua
+	}
+	return ""
+}
+
+func (e Env) sources(id string) config.IntegrationSources {
+	if e.Sources == nil {
+		return config.IntegrationSources{}
+	}
+	return e.Sources(id)
+}
+
+func declared(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		if p = strings.TrimSpace(p); filepath.IsAbs(p) {
+			out = append(out, filepath.Clean(p))
+		}
+	}
+	return out
 }
 
 func (e Env) env(name string) string {
@@ -123,10 +186,8 @@ type Target struct {
 	// Source cites the format the installer writes.
 	Source string
 	// Reports is ReportsState or ReportsSession.
-	Reports string
-	// ConfigDir is the harness's configuration directory. Install refuses when
-	// it does not exist: the harness has not run here.
-	ConfigDir func(Env) string
+	Reports   string
+	configDir func(Env) string
 	// File is the file tuios edits or writes, relative to ConfigDir.
 	File string
 	// Events are the hook events registered, for a target whose file lists
@@ -142,6 +203,17 @@ type Target struct {
 type extraFile struct {
 	file   string
 	format fileFormat
+}
+
+// ConfigDir is the harness's configuration directory: the absolute
+// config_dir its [agents.integrations.NAME] table declares, else the one its
+// environment names. Install refuses when it does not exist: the harness has
+// not run here.
+func (t *Target) ConfigDir(env Env) string {
+	if dir := declared([]string{env.sources(t.ID).ConfigDir}); len(dir) == 1 {
+		return dir[0]
+	}
+	return t.configDir(env)
 }
 
 // Path is the file this target edits or writes.
@@ -226,7 +298,7 @@ var targets = []*Target{
 	{
 		ID: ClaudeCode, Name: "Claude Code", Binary: "claude", Version: 3, Reports: ReportsState,
 		Source:    "https://code.claude.com/docs/en/hooks (settings.json hooks: event, matcher group, command hook, timeout in seconds)",
-		ConfigDir: func(e Env) string { return e.dirFromEnv("CLAUDE_CONFIG_DIR", ".claude") },
+		configDir: func(e Env) string { return e.dirFromEnv("CLAUDE_CONFIG_DIR", ".claude") },
 		File:      "settings.json",
 		format:    nestedHooks{},
 		Events: []HookEvent{
@@ -240,7 +312,7 @@ var targets = []*Target{
 	{
 		ID: Codex, Name: "Codex", Binary: "codex", Version: 1, Reports: ReportsState,
 		Source:    "https://learn.chatgpt.com/docs/hooks (~/.codex/hooks.json, same shape as Claude Code's, timeout in seconds, Interrupt and SessionEnd capped at 3)",
-		ConfigDir: func(e Env) string { return e.dirFromEnv("CODEX_HOME", ".codex") },
+		configDir: func(e Env) string { return e.dirFromEnv("CODEX_HOME", ".codex") },
 		File:      "hooks.json",
 		format:    nestedHooks{},
 		Events: []HookEvent{
@@ -252,7 +324,7 @@ var targets = []*Target{
 	{
 		ID: GeminiCLI, Name: "Gemini CLI", Binary: "gemini", Version: 1, Reports: ReportsState,
 		Source:    "https://geminicli.com/docs/hooks/reference/ (~/.gemini/settings.json hooks, timeout in milliseconds, no enable flag)",
-		ConfigDir: func(e Env) string { return filepath.Join(e.Home, ".gemini") },
+		configDir: func(e Env) string { return filepath.Join(e.Home, ".gemini") },
 		File:      "settings.json",
 		format:    nestedHooks{},
 		Events: []HookEvent{
@@ -264,7 +336,7 @@ var targets = []*Target{
 	{
 		ID: OpenCode, Name: "opencode", Binary: "opencode", Version: 7, Reports: ReportsState,
 		Source:    "https://opencode.ai/v2/docs/cli/plugins (V2 CLI plugin; V1 server entrypoint requires 1.18.29+)",
-		ConfigDir: func(e Env) string { return e.xdgConfig("opencode") },
+		configDir: func(e Env) string { return e.xdgConfig("opencode") },
 		File:      filepath.Join("plugins", "tuios-agent-state.js"),
 		format:    ownedFile{render: renderOpenCodePlugin},
 		extra: []extraFile{
@@ -276,14 +348,14 @@ var targets = []*Target{
 	{
 		ID: Amp, Name: "Amp", Binary: "amp", Version: 3, Reports: ReportsState,
 		Source:    "https://ampcode.com/manual/plugin-api (TypeScript plugins run by Bun from ~/.config/amp/plugins; session.start, agent.start, agent.end, tool.call, tool.result)",
-		ConfigDir: func(e Env) string { return e.xdgConfig("amp") },
+		configDir: func(e Env) string { return e.xdgConfig("amp") },
 		File:      filepath.Join("plugins", "tuios-agent-state.ts"),
 		format:    ownedFile{render: renderTemplate(ampPluginTemplate)},
 	},
 	{
 		ID: Antigravity, Name: "Antigravity CLI", Binary: "agy", Version: 1, Reports: ReportsSession,
 		Source:    "herdr src/integration/targets.rs install_antigravity_cli (~/.gemini/config/hooks.json keyed by hook name, PreInvocation takes a flat handler list, timeout in seconds, stdout a JSON object)",
-		ConfigDir: func(e Env) string { return e.dirFromEnv("ANTIGRAVITY_CLI_CONFIG_DIR", ".gemini", "config") },
+		configDir: func(e Env) string { return e.dirFromEnv("ANTIGRAVITY_CLI_CONFIG_DIR", ".gemini", "config") },
 		File:      "hooks.json",
 		format:    namedBlock{key: "tuios"},
 		Events:    []HookEvent{{"PreInvocation", 5}},
@@ -291,7 +363,7 @@ var targets = []*Target{
 	{
 		ID: Copilot, Name: "GitHub Copilot CLI", Binary: "copilot", Version: 2, Reports: ReportsState,
 		Source:    "https://docs.github.com/en/copilot/reference/hooks-reference (every ~/.copilot/hooks/*.json is loaded; version 1, command hooks with bash, powershell and timeoutSec; PascalCase event names get snake_case payloads)",
-		ConfigDir: func(e Env) string { return e.dirFromEnv("COPILOT_HOME", ".copilot") },
+		configDir: func(e Env) string { return e.dirFromEnv("COPILOT_HOME", ".copilot") },
 		File:      filepath.Join("hooks", "tuios.json"),
 		format: ownedFile{render: renderJSON(map[string]any{"version": 1}, func(cmd string, ev HookEvent) any {
 			return map[string]any{"type": "command", "bash": cmd, "powershell": powershellCommand(cmd), "timeoutSec": ev.Timeout}
@@ -305,7 +377,7 @@ var targets = []*Target{
 	{
 		ID: Crush, Name: "Crush", Binary: "crush", Version: 1, Reports: ReportsSession,
 		Source:    "https://github.com/charmbracelet/crush/blob/main/docs/hooks/README.md (~/.config/crush/crush.json hooks.PreToolUse, a flat list of {name, command, timeout} in seconds; PreToolUse is the only event)",
-		ConfigDir: func(e Env) string { return e.xdgConfig("crush") },
+		configDir: func(e Env) string { return e.xdgConfig("crush") },
 		File:      "crush.json",
 		format: flatHooks{entry: func(cmd string, ev HookEvent) map[string]any {
 			return map[string]any{"name": "tuios", "command": cmd, "timeout": ev.Timeout}
@@ -315,7 +387,7 @@ var targets = []*Target{
 	{
 		ID: CursorAgent, Name: "Cursor Agent", Binary: "cursor-agent", Version: 2, Reports: ReportsState,
 		Source:    "https://cursor.com/docs/hooks (~/.cursor/hooks.json, version 1, each event a list of {command}; permission hooks block on an empty answer, so none is registered)",
-		ConfigDir: func(e Env) string { return e.dirFromEnv("CURSOR_CONFIG_DIR", ".cursor") },
+		configDir: func(e Env) string { return e.dirFromEnv("CURSOR_CONFIG_DIR", ".cursor") },
 		File:      "hooks.json",
 		format: flatHooks{version1: true, entry: func(cmd string, _ HookEvent) map[string]any {
 			return map[string]any{"command": cmd}
@@ -328,7 +400,7 @@ var targets = []*Target{
 	{
 		ID: Devin, Name: "Devin CLI", Binary: "devin", Version: 1, Reports: ReportsSession,
 		Source: "herdr src/integration/targets.rs install_devin (config.json hooks in Claude Code's shape, timeout in seconds)",
-		ConfigDir: func(e Env) string {
+		configDir: func(e Env) string {
 			if x := strings.TrimSpace(e.env("XDG_CONFIG_HOME")); x != "" {
 				return filepath.Join(x, "devin")
 			}
@@ -346,7 +418,7 @@ var targets = []*Target{
 	{
 		ID: Droid, Name: "Droid", Binary: "droid", Version: 1, Reports: ReportsSession,
 		Source:    "herdr src/integration/targets.rs install_droid (~/.factory/settings.json hooks in Claude Code's shape, timeout in seconds)",
-		ConfigDir: func(e Env) string { return filepath.Join(e.Home, ".factory") },
+		configDir: func(e Env) string { return filepath.Join(e.Home, ".factory") },
 		File:      "settings.json",
 		format:    nestedHooks{},
 		Events:    []HookEvent{{"SessionStart", 5}},
@@ -354,7 +426,7 @@ var targets = []*Target{
 	{
 		ID: Grok, Name: "Grok CLI", Binary: "grok", Version: 1, Reports: ReportsSession,
 		Source:    "herdr src/integration/targets.rs install_grok (Grok merges every ~/.grok/hooks/*.json; Claude Code's hook shape, timeout in seconds)",
-		ConfigDir: func(e Env) string { return e.dirFromEnv("GROK_HOME", ".grok") },
+		configDir: func(e Env) string { return e.dirFromEnv("GROK_HOME", ".grok") },
 		File:      filepath.Join("hooks", "tuios.json"),
 		format: ownedFile{render: renderJSON(nil, func(cmd string, ev HookEvent) any {
 			return map[string]any{"hooks": []any{map[string]any{"type": "command", "command": cmd, "timeout": ev.Timeout}}}
@@ -364,7 +436,7 @@ var targets = []*Target{
 	{
 		ID: Hermes, Name: "Hermes Agent", Binary: "hermes", Version: 1, Reports: ReportsSession,
 		Source: "herdr src/integration/assets/hermes (a plugin directory under ~/.hermes/plugins with plugin.yaml and __init__.py, turned on in config.yaml plugins.enabled)",
-		ConfigDir: func(e Env) string {
+		configDir: func(e Env) string {
 			if runtime.GOOS == "windows" && strings.TrimSpace(e.env("HERMES_HOME")) == "" {
 				if l := strings.TrimSpace(e.env("LOCALAPPDATA")); l != "" {
 					return filepath.Join(l, "hermes")
@@ -383,14 +455,14 @@ var targets = []*Target{
 	{
 		ID: Kilo, Name: "Kilo", Binary: "kilo", Version: 7, Reports: ReportsState,
 		Source:    "herdr src/integration/assets/kilo (Kilo Code CLI is an opencode fork; plugins load from ~/.config/kilo/plugin)",
-		ConfigDir: func(e Env) string { return e.xdgConfig("kilo") },
+		configDir: func(e Env) string { return e.xdgConfig("kilo") },
 		File:      filepath.Join("plugin", "tuios-agent-state.js"),
 		format:    ownedFile{render: renderTemplate(openCodePluginTemplate)},
 	},
 	{
 		ID: Kimi, Name: "Kimi Code CLI", Binary: "kimi", Version: 1, Reports: ReportsState,
 		Source:    "https://www.kimi.com/code/docs/en/kimi-code-cli/customization/hooks.html ([[hooks]] tables in ~/.kimi-code/config.toml: event, matcher, command, timeout in seconds; needs Kimi Code CLI 0.14.0 or newer)",
-		ConfigDir: func(e Env) string { return e.dirFromEnv("KIMI_CODE_HOME", ".kimi-code") },
+		configDir: func(e Env) string { return e.dirFromEnv("KIMI_CODE_HOME", ".kimi-code") },
 		File:      "config.toml",
 		format:    tomlBlock{},
 		Events: []HookEvent{
@@ -403,21 +475,21 @@ var targets = []*Target{
 	{
 		ID: Pi, Name: "Pi", Binary: "pi", Version: 5, Reports: ReportsState,
 		Source:    "herdr src/integration/assets/pi (TypeScript extensions load from ~/.pi/agent/extensions, or PI_CODING_AGENT_DIR/extensions)",
-		ConfigDir: func(e Env) string { return e.dirFromEnv("PI_CODING_AGENT_DIR", ".pi", "agent") },
+		configDir: func(e Env) string { return e.dirFromEnv("PI_CODING_AGENT_DIR", ".pi", "agent") },
 		File:      filepath.Join("extensions", "tuios-agent-state.ts"),
 		format:    ownedFile{render: renderTemplate(piExtensionTemplate)},
 	},
 	{
 		ID: OMP, Name: "oh-my-pi", Binary: "omp", Version: 2, Reports: ReportsState,
 		Source:    "https://github.com/can1357/oh-my-pi/blob/main/docs/extension-loading.md (TypeScript extensions load from ~/.omp/agent/extensions, or PI_CODING_AGENT_DIR/extensions)",
-		ConfigDir: func(e Env) string { return e.dirFromEnv("PI_CODING_AGENT_DIR", ".omp", "agent") },
+		configDir: func(e Env) string { return e.dirFromEnv("PI_CODING_AGENT_DIR", ".omp", "agent") },
 		File:      filepath.Join("extensions", "tuios-omp-agent-state.ts"),
 		format:    ownedFile{render: renderTemplate(ompExtensionTemplate)},
 	},
 	{
 		ID: Qoder, Name: "Qoder CLI", Binary: "qodercli", Version: 1, Reports: ReportsSession,
 		Source:    "https://docs.qoder.com/zh/cli/hooks (~/.qoder/settings.json hooks in Claude Code's shape, matcher *, timeout in seconds)",
-		ConfigDir: func(e Env) string { return e.dirFromEnv("QODER_CONFIG_DIR", ".qoder") },
+		configDir: func(e Env) string { return e.dirFromEnv("QODER_CONFIG_DIR", ".qoder") },
 		File:      "settings.json",
 		format:    nestedHooks{matcher: "*"},
 		Events:    []HookEvent{{"SessionStart", 5}},
@@ -425,7 +497,7 @@ var targets = []*Target{
 	{
 		ID: Qwen, Name: "Qwen Code", Binary: "qwen", Version: 2, Reports: ReportsState,
 		Source:    "https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md (~/.qwen/settings.json hooks in Claude Code's nested shape, matcher *, a timeout of 1000 or more read as milliseconds)",
-		ConfigDir: func(e Env) string { return e.dirFromEnv("QWEN_HOME", ".qwen") },
+		configDir: func(e Env) string { return e.dirFromEnv("QWEN_HOME", ".qwen") },
 		File:      "settings.json",
 		format:    nestedHooks{matcher: "*"},
 		Events: []HookEvent{
@@ -438,7 +510,7 @@ var targets = []*Target{
 	{
 		ID: Vibe, Name: "Mistral Vibe", Binary: "vibe", Version: 1, Reports: ReportsState,
 		Source:    "https://github.com/mistralai/mistral-vibe ([[hooks]] tables in ~/.vibe/hooks.toml or $VIBE_HOME/hooks.toml: name, type, command, timeout in seconds)",
-		ConfigDir: func(e Env) string { return e.dirFromEnv("VIBE_HOME", ".vibe") },
+		configDir: func(e Env) string { return e.dirFromEnv("VIBE_HOME", ".vibe") },
 		File:      "hooks.toml",
 		format:    tomlBlock{named: true},
 		Events: []HookEvent{
@@ -668,6 +740,11 @@ type Status struct {
 	// command of another shape. It is empty when the install is current or
 	// carries another version, which the version itself explains.
 	Differs []string `json:"differs,omitempty"`
+	// Declared says the hook entries were judged in a file or plugin
+	// directory that [agents.integrations.NAME] declares, not where install
+	// writes: Path names it. Such an integration is brought up to date by the
+	// configuration that generates it, not by install.
+	Declared bool `json:"declared,omitempty"`
 	// Unreadable says a file of the integration could not be read or parsed,
 	// so the rest of the status is not known. Notes says which file.
 	Unreadable  bool     `json:"unreadable,omitempty"`
@@ -721,17 +798,13 @@ func (t *Target) Status(env Env, tuios string) Status {
 		_, err := env.LookPath("tuios")
 		st.TuiosOnPath = err == nil
 	}
-	files := make([][]byte, 0, len(t.files(env)))
-	for _, f := range t.files(env) {
-		path := filepath.Join(t.ConfigDir(env), f.file)
-		have, err := readOptional(path)
-		if err != nil {
-			st.Notes = append(st.Notes, "cannot read "+path+": "+err.Error())
-			st.Unreadable = true
-			return st
-		}
-		files = append(files, have)
+	files, path, err := t.declaredFiles(env, tuios)
+	if err != nil {
+		st.Notes = append(st.Notes, err.Error())
+		st.Unreadable = true
+		return st
 	}
+	st.Path, st.Declared = path, path != t.Path(env)
 	socket := t.statusSocket(env, files)
 	installed, current, version, err := t.stateOf(env, files, Runner{Program: tuios, Socket: socket})
 	if err != nil {
@@ -758,6 +831,72 @@ func (t *Target) Status(env Env, tuios string) Status {
 	}
 	st.Notes = append(st.Notes, t.notes(env)...)
 	return st
+}
+
+type fileSet struct {
+	path  string
+	files [][]byte
+}
+
+func (t *Target) readSet(env Env, root, main string) (fileSet, error) {
+	set := fileSet{path: filepath.Join(root, t.File)}
+	for i, f := range t.files(env) {
+		path := filepath.Join(root, f.file)
+		if i == 0 && main != "" {
+			path = main
+			set.path = main
+		}
+		have, err := readOptional(path)
+		if err != nil {
+			return set, errfmt.Errorf("cannot read %s: %w", path, err)
+		}
+		set.files = append(set.files, have)
+	}
+	return set, nil
+}
+
+func (t *Target) declaredFiles(env Env, tuios string) ([][]byte, string, error) {
+	src := env.sources(t.ID)
+	def, err := t.readSet(env, t.ConfigDir(env), "")
+	if err != nil {
+		return nil, def.path, err
+	}
+	sets := []fileSet{def}
+	for _, p := range declared(src.Settings) {
+		set, err := t.readSet(env, t.ConfigDir(env), p)
+		if err != nil {
+			return nil, set.path, err
+		}
+		sets = append(sets, set)
+	}
+	for _, dir := range declared(src.Plugins) {
+		set, err := t.readSet(env, dir, "")
+		if err != nil {
+			return nil, set.path, err
+		}
+		sets = append(sets, set)
+	}
+	if len(sets) == 1 {
+		return def.files, def.path, nil
+	}
+	var installed *fileSet
+	for i := range sets {
+		run := Runner{Program: tuios, Socket: t.statusSocket(env, sets[i].files)}
+		ins, cur, _, err := t.stateOf(env, sets[i].files, run)
+		if err != nil {
+			return nil, sets[i].path, errfmt.Errorf("cannot parse %s: %w", sets[i].path, err)
+		}
+		if cur {
+			return sets[i].files, sets[i].path, nil
+		}
+		if ins && installed == nil {
+			installed = &sets[i]
+		}
+	}
+	if installed != nil {
+		return installed.files, installed.path, nil
+	}
+	return def.files, def.path, nil
 }
 
 func (t *Target) statusSocket(env Env, files [][]byte) string {

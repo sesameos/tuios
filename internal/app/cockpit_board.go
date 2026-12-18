@@ -250,9 +250,7 @@ func (m *OS) boardStageItems(list []sidebarAgentEntry) [][]ckRow {
 		}
 		picks = append(picks, boardPick{g: g, rank: rank, at: c.StageAt, card: i, agent: idx})
 	}
-	slices.SortFunc(picks, func(a, b boardPick) int {
-		return cmp.Or(cmp.Compare(a.g, b.g), cmp.Compare(a.rank, b.rank), cmp.Compare(a.at, b.at), cmp.Compare(a.card, b.card))
-	})
+	sortBoardPicks(picks, compareBoardPicks)
 	keys := m.ckCardKeys()
 	stages := make([][]ckRow, len(session.TaskStages))
 	for lo := 0; lo < len(picks); {
@@ -267,6 +265,14 @@ func (m *OS) boardStageItems(list []sidebarAgentEntry) [][]ckRow {
 		stages[g], lo = rows, hi
 	}
 	return stages
+}
+
+func compareBoardPicks(a, b boardPick) int {
+	return cmp.Or(cmp.Compare(a.g, b.g), cmp.Compare(a.rank, b.rank), cmp.Compare(a.at, b.at), cmp.Compare(a.card, b.card))
+}
+
+func sortBoardPicks(picks []boardPick, compare func(a, b boardPick) int) {
+	slices.SortFunc(picks, compare)
 }
 
 func (m *OS) buildBoardRows(list []sidebarAgentEntry) []ckRow {

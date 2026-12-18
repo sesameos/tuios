@@ -191,6 +191,7 @@ var hostReaching = map[string]bool{
 	"appearance.sidebar.file_delete":    true,
 	"shell.integration":                 true,
 	"shell.login":                       true,
+	"shell.kind":                        true,
 }
 
 // ReachesHost reports whether the option at path runs a program, names a file

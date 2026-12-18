@@ -79,7 +79,7 @@ var bundledCommandTable = [...]struct{ id, command string }{
 	{"omp", "omp"},
 	{"opencode", "opencode"},
 	{"pi", "pi"},
-	{"qoder", "qoder"},
+	{"qoder", "qodercli"},
 	{"qwen", "qwen"},
 	{"vibe", "vibe"},
 }

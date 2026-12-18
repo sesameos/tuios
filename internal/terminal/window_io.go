@@ -136,7 +136,9 @@ func (w *Window) outputWriter() {
 	}
 
 	var batch []byte
+	var noted int
 	var trim *time.Timer
+	var armed time.Time
 	defer func() {
 		if trim != nil {
 			trim.Stop()
@@ -167,15 +169,18 @@ func (w *Window) outputWriter() {
 					trim.Reset(outputQueueTrimAfter)
 				}
 				trimC = trim.C
+				armed = time.Now()
 			}
 			select {
 			case <-w.outputDone:
 				return
 			case <-w.outputQ.wake():
 			case <-trimC:
-				w.outputQ.trim()
+				w.outputQ.trimAfter(time.Since(armed))
 				if cap(batch) > outputBatchKeep {
 					batch = nil
+					noted = 0
+					w.outputQ.noteBatch(0, time.Since(armed))
 				}
 			}
 			continue
@@ -229,6 +234,10 @@ func (w *Window) outputWriter() {
 		}
 
 	write:
+		if c := cap(batch); c != noted {
+			noted = c
+			w.outputQ.noteBatch(c, 0)
+		}
 		var t vt.Terminal
 		ground := w.parserAtGround()
 		data := batch
@@ -263,9 +272,21 @@ func (w *Window) outputWriter() {
 	}
 }
 
+var largestLockedFeed atomic.Int64
+
+func noteLockedFeed(n int) {
+	for {
+		seen := largestLockedFeed.Load()
+		if int64(n) <= seen || largestLockedFeed.CompareAndSwap(seen, int64(n)) {
+			return
+		}
+	}
+}
+
 func (w *Window) writeChunk(epoch uint64, p []byte) (t vt.Terminal, stale bool) {
 	w.ioMu.Lock()
 	defer w.ioMu.Unlock()
+	noteLockedFeed(len(p))
 	t = w.Terminal
 	if w.outputEpoch.Load() != epoch {
 		return t, true

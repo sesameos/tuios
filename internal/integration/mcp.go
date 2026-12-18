@@ -229,14 +229,51 @@ func (t *Target) uninstallMCP(env Env) (Result, error) {
 	return res, nil
 }
 
-// MCPState reports what is registered. tuios is the command a current entry
-// runs.
+// MCPState reports what is registered: in the file install writes, else in
+// the first of the mcp files the harness's [agents.integrations.NAME] table
+// declares that holds a current entry, else in the first that holds one at
+// all. tuios is the command a current entry runs.
 func (t *Target) MCPState(env Env, tuios string) MCPStatus {
 	m, ok := mcpTargets[t.ID]
 	if !ok {
 		return MCPStatus{}
 	}
-	st := MCPStatus{Supported: true, Path: m.path(t, env)}
+	st := mcpStateAt(m, m.path(t, env), tuios)
+	if st.Current {
+		return st
+	}
+	for _, p := range declared(env.sources(t.ID).MCP) {
+		other := mcpStateAt(m, p, tuios)
+		if other.Current {
+			return other
+		}
+		if other.Installed && !st.Installed {
+			st = other
+		}
+	}
+	return st
+}
+
+func mcpServerEntry(shape mcpShape, servers *orderedObject) (json.RawMessage, bool) {
+	if raw, ok := servers.get(MCPServerName); ok {
+		return raw, true
+	}
+	if shape != mcpOpenCodeJSON {
+		return nil, false
+	}
+	nested, ok := servers.get("servers")
+	if !ok {
+		return nil, false
+	}
+	obj, err := parseObject(nested)
+	if err != nil {
+		return nil, false
+	}
+	return obj.get(MCPServerName)
+}
+
+func mcpStateAt(m mcpTarget, path, tuios string) MCPStatus {
+	st := MCPStatus{Supported: true, Path: path}
 	have, err := readOptional(st.Path)
 	if err != nil || have == nil {
 		return st
@@ -259,7 +296,7 @@ func (t *Target) MCPState(env Env, tuios string) MCPStatus {
 		}
 		if servers, ok := root.get(mcpKey(m.shape)); ok {
 			if obj, err := parseObject(servers); err == nil {
-				if raw, ok := obj.get(MCPServerName); ok {
+				if raw, ok := mcpServerEntry(m.shape, obj); ok {
 					command, args, found = readJSONEntry(m.shape, raw)
 					if !found || !isManagedMCPArgs(args) {
 						st.Foreign, found = true, false

@@ -91,13 +91,20 @@ func writeNames(paths []string) {
 				Comm  []string `toml:"comm"`
 				Argv0 []string `toml:"argv0"`
 			} `toml:"detect"`
+			Launch struct {
+				Program string `toml:"program"`
+			} `toml:"launch"`
 		}
 		if err := toml.Unmarshal(data, &m); err != nil {
 			log.Fatalf("%s: %v", p, err)
 		}
 		id := strings.TrimSpace(m.ID)
 		ids = append(ids, entry{id, id})
-		commands = append(commands, command{id, firstName(id, m.Detect.Argv0, m.Detect.Comm)})
+		program := strings.TrimSpace(m.Launch.Program)
+		if program == "" {
+			program = firstName(id, m.Detect.Argv0, m.Detect.Comm)
+		}
+		commands = append(commands, command{id, program})
 		for _, a := range m.Aliases {
 			if a = strings.ToLower(strings.TrimSpace(a)); a != "" && a != id {
 				aliases = append(aliases, entry{a, id})

@@ -3,12 +3,12 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"time"
 
 	"github.com/Gaurav-Gosain/tuios/internal/config"
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
+	"github.com/Gaurav-Gosain/tuios/internal/selfbin"
 	"github.com/Gaurav-Gosain/tuios/internal/session"
 	"github.com/Gaurav-Gosain/tuios/internal/theme"
 	"github.com/spf13/cobra"
@@ -730,11 +730,7 @@ window as one line with its uri.`,
 				if len(command) > 0 || newWindowHost != "" {
 					return errors.New("--rex runs a Rex shell, so it takes no command and no --host")
 				}
-				self, err := os.Executable()
-				if err != nil {
-					self = "tuios"
-				}
-				command = []string{self, "rex-attach", newWindowRex}
+				command = []string{selfbin.Running(), "rex-attach", newWindowRex}
 				if newWindowRexBlock != "" {
 					command = append(command, "--block", newWindowRexBlock)
 				}

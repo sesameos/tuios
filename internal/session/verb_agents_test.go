@@ -258,6 +258,8 @@ func waitForQuiet(t *testing.T, pty *PTY, quiet, limit time.Duration) {
 // TestAskStopsWaitingWhenTheAgentBlocks covers an agent that goes from working
 // to a prompt while an ask waits on it. Waiting on does not clear a prompt, so
 // the wait ends with agent_blocked instead of running out the ready timeout.
+// The ready timeout is an hour, past the client's own read deadline, so only
+// the block can answer the ask in time.
 func TestAskStopsWaitingWhenTheAgentBlocks(t *testing.T) {
 	d, sp := startTestDaemon(t)
 	sess, a, b := twoWindowSession(t, d, "blocks")
@@ -271,13 +273,9 @@ func TestAskStopsWaitingWhenTheAgentBlocks(t *testing.T) {
 		_, _, _ = sess.ApplyAgentReport(b, AgentReport{State: AgentStateNeedsInput, Message: "which branch?", Kind: "question"})
 	}()
 
-	start := time.Now()
-	resp := c.call(t, `{"id":1,"verb":"ask-agent","params":{"session":"blocks","window":"`+b+`","from":"`+a+`","text":"hello","ready_timeout":20000}}`)
+	resp := c.call(t, `{"id":1,"verb":"ask-agent","params":{"session":"blocks","window":"`+b+`","from":"`+a+`","text":"hello","ready_timeout":3600000}}`)
 	if code := errCode(t, resp); code != ErrVerbAgentBlocked {
 		t.Fatalf("code = %q, want %q", code, ErrVerbAgentBlocked)
-	}
-	if waited := time.Since(start); waited > 10*time.Second {
-		t.Errorf("the wait ran on for %v after the agent blocked", waited)
 	}
 	if msg := errorOf(t, resp)["message"].(string); !strings.Contains(msg, "a question") {
 		t.Errorf("refusal did not say the agent waits on a question: %q", msg)

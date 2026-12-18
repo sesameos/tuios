@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Gaurav-Gosain/tuios/internal/herdrplugin"
+	"github.com/Gaurav-Gosain/tuios/internal/pathroot"
 	"github.com/Gaurav-Gosain/tuios/internal/release"
 	"tuios.dev/vt"
 )
@@ -47,7 +48,7 @@ func runUpdate(opts updateOptions) error {
 		return refuseToReplace(prov, facts)
 	}
 	dir := filepath.Dir(facts.Path)
-	if !opts.check && !release.Writable(dir) {
+	if !opts.check && !pathroot.CanCreateIn(dir) {
 		return &diagnosticError{
 			What:  fmt.Sprintf("%s is not writable by you.", dir),
 			Cause: "The binary lives in a directory this user cannot write to, so it cannot be replaced in place.",
@@ -256,11 +257,7 @@ func installRelease(ctx context.Context, src release.Source, rel release.Release
 }
 
 func updateFirstPartyPlugins(bin string, out io.Writer) {
-	path, err := pluginsConfigPath()
-	if err != nil {
-		return
-	}
-	lock, err := herdrplugin.ReadLock(herdrplugin.DefaultDirs(path, nil).LockPath())
+	lock, err := herdrplugin.ReadLock(herdrplugin.DefaultDirs(nil).LockPath())
 	if err != nil {
 		return
 	}

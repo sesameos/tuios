@@ -60,6 +60,7 @@ func DaemonConfigFromUser(uc *config.UserConfig) *DaemonConfig {
 	cfg.PreferredShell = uc.Appearance.PreferredShell
 	cfg.ShellIntegration = uc.Shell.Integration
 	cfg.ShellLogin = uc.Shell.Login
+	cfg.ShellKind, cfg.ShellIntegrationDir = uc.Shell.Kind, uc.Shell.IntegrationDir
 	cfg.StayOnEmptyWorkspace = !uc.Workspaces.ReturnsWhenEmpty()
 	cfg.PasteBufferLimit, cfg.PasteBufferMaxBytes = uc.PasteBuffers.Resolved()
 	cfg.PasteBuffersOff = cfg.PasteBufferLimit == 0

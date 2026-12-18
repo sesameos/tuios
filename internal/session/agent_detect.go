@@ -61,7 +61,7 @@ func newAgentMatcher(extra []string) agentMatcher {
 			names[n] = struct{}{}
 		}
 	}
-	registry, errs := harness.Load(harness.UserDir())
+	registry, errs := harness.Load(harness.Dirs()...)
 	for _, e := range errs {
 		log.Printf("harness manifest %s: %v", e.Source, e.Err)
 	}
@@ -89,13 +89,13 @@ func (t identityTier) confidence() string {
 }
 
 type detection struct {
-	harness string
-	rule    string
-	tier    identityTier
-	proc    foregroundInfo
-	via     []string
-	visited []foregroundInfo
-	flags   []string
+	harness  string
+	rule     string
+	tier     identityTier
+	proc     foregroundInfo
+	via      []string
+	visited  []foregroundInfo
+	launched harness.Launched
 }
 
 func (m agentMatcher) identifyDetail(info foregroundInfo) (detection, bool) {
@@ -116,7 +116,7 @@ func (m agentMatcher) identifyDetail(info foregroundInfo) (detection, bool) {
 func (m agentMatcher) identifyKept(info foregroundInfo) (detection, bool) {
 	d, ok := m.identifyDetail(info)
 	if ok && d.tier == identityManifest && m.registry != nil {
-		d.flags = m.registry.KeptFlags(d.harness, d.proc.argv)
+		d.launched = m.registry.LaunchedFrom(d.harness, d.proc.argv)
 	}
 	return d, ok
 }
@@ -512,9 +512,10 @@ func (s *Session) detectionPass(st *SessionState, readings map[string]detectRead
 		det := r.det
 		detected := running && r.isAgent
 		if detected && det.tier == identityManifest && det.harness != "" &&
-			(w.AgentFlags == nil || w.AgentFlags.Harness != det.harness || !slices.Equal(w.AgentFlags.Flags, det.flags)) {
+			(w.AgentFlags == nil || w.AgentFlags.Harness != det.harness || w.AgentFlags.Program != det.launched.Program ||
+				!slices.Equal(w.AgentFlags.Flags, det.launched.Flags)) {
 			if write {
-				w.AgentFlags = &KeptFlags{Harness: det.harness, Flags: det.flags}
+				w.AgentFlags = &KeptFlags{Harness: det.harness, Program: det.launched.Program, Flags: det.launched.Flags}
 			}
 			out.labels++
 		}

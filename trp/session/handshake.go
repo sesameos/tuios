@@ -228,6 +228,9 @@ func accept(ctx context.Context, c transport.Conn, cfg *ServerConfig, refused *b
 			if tries == 0 && errors.Is(err, os.ErrDeadlineExceeded) && ctx.Err() == nil && !time.Now().Before(preDeadline) {
 				return nil, CodeTimeout, errPreAuthTimeout
 			}
+			if ctx.Err() != nil {
+				return nil, CodeTimeout, ctx.Err()
+			}
 			return nil, CodeProtocol, err
 		}
 		switch f.Type {

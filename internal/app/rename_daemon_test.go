@@ -4,7 +4,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/Gaurav-Gosain/tuios/internal/config"
@@ -47,10 +46,18 @@ func TestRenameVerbRenamesTheSession(t *testing.T) {
 
 // TestSessionRenameDoesNotBlockUpdate is the rule this design turns on: the verb
 // call is a blocking round trip serialised behind the client's round-trip mutex,
-// so it belongs in a command. Committing must hand back a command and return at
-// once, doing no network work itself.
+// so it belongs in a command. Committing must hand back a command and dial
+// nothing itself; the command dials. The dials are counted, not timed, so the
+// check holds on a loaded machine.
 func TestSessionRenameDoesNotBlockUpdate(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", testutil.RuntimeDir(t))
+	dials := 0
+	prev := dialVerbLocal
+	t.Cleanup(func() { dialVerbLocal = prev })
+	dialVerbLocal = func(string) (*session.VerbClient, error) {
+		dials++
+		return nil, errors.New("no daemon in this test")
+	}
 
 	m := &OS{Settings: config.Global, SessionName: "work", SessionDisplayName: "old"}
 	m.BeginRenameSession("work")
@@ -59,15 +66,12 @@ func TestSessionRenameDoesNotBlockUpdate(t *testing.T) {
 	}
 	m.SetRenameText("Payments API")
 
-	start := time.Now()
 	cmd := m.CommitRename()
-	elapsed := time.Since(start)
-
 	if cmd == nil {
 		t.Fatal("committing a session rename returned no command, so the call ran on this goroutine")
 	}
-	if elapsed > 20*time.Millisecond {
-		t.Errorf("CommitRename blocked for %s before returning", elapsed)
+	if dials != 0 {
+		t.Errorf("CommitRename dialed the daemon %d times before returning, want 0: the round trip runs on the update goroutine", dials)
 	}
 	if m.Renaming() {
 		t.Error("the editor is still open after committing")
@@ -83,6 +87,9 @@ func TestSessionRenameDoesNotBlockUpdate(t *testing.T) {
 	}
 	if applied.Err == nil {
 		t.Error("expected a dial error with no daemon listening")
+	}
+	if dials != 1 {
+		t.Errorf("the command dialed %d times, want 1", dials)
 	}
 }
 

@@ -101,15 +101,33 @@ type RexCheck struct {
 	StartupNote    string `json:"startup_note"`
 }
 
+func declaredRexLua(env Env) (string, error) {
+	if env.RexLua == nil {
+		return "", nil
+	}
+	p := strings.TrimSpace(env.RexLua())
+	if p == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(p) {
+		return "", errfmt.Errorf("[rex] lua %q is not an absolute path", p)
+	}
+	return filepath.Clean(p), nil
+}
+
 // RexStatus is what integration status says about Rex.
 type RexStatus struct {
-	// Config is init.lua, Lua the tuios.lua beside it.
-	Config string
-	Lua    string
+	// Config is init.lua, Lua the tuios.lua beside it, or the one [rex] lua
+	// declares when Declared is set.
+	Config   string
+	Lua      string
+	Declared bool
 	// LuaState is missing, current, older, edited or foreign.
 	LuaState   string
 	LuaVersion int
-	// Line is marked (install's), by_hand (the person's own) or missing.
+	// Line is marked (install's), by_hand (the person's own), missing, or
+	// declared when [rex] lua names the file and the configuration that
+	// declares it loads it.
 	Line string
 	// Loaded says the Rex server lists the tuios actions. LoadedNote says
 	// why it could not be asked.
@@ -172,6 +190,9 @@ func RexInstall(env Env, rex RexRunner, force, backend bool) (RexResult, error) 
 	cfg := RexConfigPath(env)
 	lua := filepath.Join(filepath.Dir(cfg), "tuios.lua")
 	res := RexResult{Config: cfg, Lua: lua}
+	if err := RefuseDeclaredRex(env); err != nil {
+		return res, err
+	}
 	state, version, oldLua, err := rexLuaState(lua)
 	if err != nil {
 		return res, err
@@ -250,6 +271,20 @@ func RexInstall(env Env, rex RexRunner, force, backend bool) (RexResult, error) 
 	return res, nil
 }
 
+// RefuseDeclaredRex is the error install and uninstall give when [rex] lua
+// declares the tuios.lua a configuration loads into Rex, nil when it declares
+// none. A caller runs it before anything else it needs, such as rex on PATH.
+func RefuseDeclaredRex(env Env) error {
+	lua, err := declaredRexLua(env)
+	if err != nil {
+		return err
+	}
+	if lua != "" {
+		return errfmt.Errorf("[rex] lua declares %s, so the configuration that declares it loads tuios into Rex. Rex's own files were left as they are; change that configuration instead", lua)
+	}
+	return nil
+}
+
 func rexMarkedLine(init []byte, line string) []byte {
 	lines := strings.Split(string(init), "\n")
 	for i, l := range lines {
@@ -293,6 +328,9 @@ func RexUninstall(env Env, rex RexRunner) (RexResult, error) {
 	cfg := RexConfigPath(env)
 	lua := filepath.Join(filepath.Dir(cfg), "tuios.lua")
 	res := RexResult{Config: cfg, Lua: lua}
+	if err := RefuseDeclaredRex(env); err != nil {
+		return res, err
+	}
 	init, err := readOptional(cfg)
 	if err != nil {
 		return res, err
@@ -340,16 +378,27 @@ func RexUninstall(env Env, rex RexRunner) (RexResult, error) {
 func RexStatusOf(env Env, rex RexRunner) (RexStatus, error) {
 	cfg := RexConfigPath(env)
 	st := RexStatus{Config: cfg, Lua: filepath.Join(filepath.Dir(cfg), "tuios.lua")}
+	declared, err := declaredRexLua(env)
+	if err != nil {
+		return st, err
+	}
+	if declared != "" {
+		st.Lua, st.Declared = declared, true
+	}
 	state, version, _, err := rexLuaState(st.Lua)
 	if err != nil {
 		return st, err
 	}
 	st.LuaState, st.LuaVersion = state, version
-	init, err := readOptional(cfg)
-	if err != nil {
-		return st, err
+	if st.Declared {
+		st.Line = "declared"
+	} else {
+		init, err := readOptional(cfg)
+		if err != nil {
+			return st, err
+		}
+		st.Line = rexLine(init)
 	}
-	st.Line = rexLine(init)
 	if rex == nil {
 		st.LoadedNote = "rex is not on PATH"
 		return st, nil

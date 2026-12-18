@@ -10,6 +10,7 @@ import (
 	"github.com/Gaurav-Gosain/tuios/cmd/guios/locales"
 	"github.com/Gaurav-Gosain/tuios/cmd/guios2/dialog"
 	"github.com/Gaurav-Gosain/tuios/cmd/guios2/theme"
+	"github.com/Gaurav-Gosain/tuios/internal/agentspawn"
 	"github.com/Gaurav-Gosain/tuios/internal/guios/proto"
 )
 
@@ -186,7 +187,7 @@ func (sh *Sheet) body() {
 		ui.Column().Style(field).Children(func() {
 			sh.label(FieldAttempts, locales.SpawnAttempts())
 			ui.Row().Style(inline).Children(func() {
-				ui.Stepper(sh.Attempts, 1, MaxAttempts, 1).Label(locales.SpawnAttempts())
+				ui.Stepper(sh.Attempts, 1, agentspawn.MaxAttempts, 1).Label(locales.SpawnAttempts())
 				ui.Text(func() string {
 					if n := int(sh.Attempts.Get()); n > 1 {
 						return locales.SpawnManyAttempts(n)

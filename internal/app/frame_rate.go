@@ -114,6 +114,7 @@ func (m *OS) rendererRestarted(msg tea.Msg) {
 	case tea.ResumeMsg, hostTerminalBackMsg:
 		m.frameRate.idle = false
 		m.frameRate.lastFrame = time.Now()
+		m.hostResume.reported = false
 	}
 	if _, ok := msg.(tea.ResumeMsg); ok {
 		m.takeScreenBack()

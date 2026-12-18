@@ -39,6 +39,7 @@ import (
 
 	"github.com/Gaurav-Gosain/tuios/internal/config"
 	"github.com/Gaurav-Gosain/tuios/internal/guestenv"
+	"github.com/Gaurav-Gosain/tuios/internal/harness"
 	"github.com/Gaurav-Gosain/tuios/internal/layout"
 	"github.com/Gaurav-Gosain/tuios/internal/memtrim"
 	"github.com/Gaurav-Gosain/tuios/internal/panescope"
@@ -65,10 +66,20 @@ func debugLog(format string, args ...any) {
 // reads the agent's process, and replaces them each time it sees the harness
 // again, so an agent started with no kept flags clears them. A value is
 // replaced whole and never changed in place, since copies of a window share
-// it.
+// it. Program is the path the agent was started from, when its command line
+// names this harness by an absolute path (harness.Registry.LaunchedFrom), so a
+// resume reopens the conversation in the build that ran it.
 type KeptFlags struct {
 	Harness string   `json:"harness"`
+	Program string   `json:"program,omitempty"`
 	Flags   []string `json:"flags,omitempty"`
+}
+
+func (k *KeptFlags) launched() harness.Launched {
+	if k == nil {
+		return harness.Launched{}
+	}
+	return harness.Launched{Program: k.Program, Flags: k.Flags}
 }
 
 // WindowState represents the serializable state of a window.
@@ -1577,6 +1588,9 @@ type SessionConfig struct {
 	// ShellLogin reports whether [shell] login is on, read at each spawn.
 	// Nil means off. See shellinteg.Login.
 	ShellLogin func() bool
+	// ShellSetup returns [shell] kind and integration_dir, read at each
+	// spawn. Nil means neither is declared. See shellinteg.Options.
+	ShellSetup func() shellinteg.Options
 	// ReturnWhenEmpty reports workspaces.return_when_empty. The manager
 	// stamps it with its own getter, so a config reload reaches every
 	// session. Nil means on.
@@ -2109,14 +2123,19 @@ func (s *Session) createPTY(width, height int, sp ptySpawn) (*PTY, error) {
 				cmd = exec.Command(shell)
 			}
 			cmd.Env = append(s.buildEnvFor(sp.windowID, sp.workspace, sp.restored != nil, sp.env, sp.command), resume.env()...)
+			setup := s.shellSetup()
 			if len(sp.command) == 0 && s.shellIntegrationFor(sp.shellIntegration) {
-				if args, env, ok := shellinteg.Setup(shell, cmd.Env); ok {
+				args, env, ok, err := shellinteg.Setup(shell, cmd.Env, setup)
+				if err != nil {
+					LogError("shell integration off for a new pane: %v", err)
+				}
+				if ok {
 					cmd.Args = append(cmd.Args, args...)
 					cmd.Env = env
 				}
 			}
 			if len(sp.command) == 0 && s.config != nil && s.config.ShellLogin != nil && s.config.ShellLogin() {
-				shellinteg.Login(cmd)
+				shellinteg.Login(cmd, setup.Kind)
 			}
 			if tty != "" {
 				cmd.Env = append(cmd.Env, PaneTTYEnv+"="+tty)
@@ -3451,6 +3470,13 @@ func (s *Session) resolveShell() (shell, missing string) {
 		missing = preferred
 	}
 	return shell, missing
+}
+
+func (s *Session) shellSetup() shellinteg.Options {
+	if s.config == nil || s.config.ShellSetup == nil {
+		return shellinteg.Options{}
+	}
+	return s.config.ShellSetup()
 }
 
 func (s *Session) shellIntegrationFor(pane string) bool {

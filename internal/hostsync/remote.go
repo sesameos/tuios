@@ -118,7 +118,7 @@ const syncFirstFunc = `first() { while IFS= read -r l; do case $l in /*) if [ -x
 
 const syncResolveArg = `case $1 in -) a=$HOME/.local/bin/tuios;; H:*) a=$HOME/${1#H:};; *) a=$1;; esac`
 
-const syncServiceProbe = `case $(uname -s) in Linux) if command -v systemctl >/dev/null 2>&1; then if [ -f "$HOME/.config/systemd/user/tuios-daemon.service" ] || [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/tuios-daemon.service" ]; then echo "svc=installed"; else echo "svc=none"; fi; else echo "svc=unsupported"; fi;; Darwin) if [ -f "$HOME/Library/LaunchAgents/dev.tuios.tuios-daemon.plist" ]; then echo "svc=installed"; else echo "svc=none"; fi;; *) echo "svc=unsupported";; esac`
+const syncServiceProbe = `case $(uname -s) in Linux) if command -v systemctl >/dev/null 2>&1 && command -v systemd-analyze >/dev/null 2>&1; then systemd-analyze --user unit-paths </dev/null 2>/dev/null | { s=none; while IFS= read -r d; do if [ -f "$d/tuios-daemon.service" ]; then s=installed; fi; done; echo "svc=$s"; }; else echo "svc=unsupported"; fi;; Darwin) if [ -f "$HOME/Library/LaunchAgents/dev.tuios.tuios-daemon.plist" ]; then echo "svc=installed"; else echo "svc=none"; fi;; *) echo "svc=unsupported";; esac`
 
 // ServiceScript installs the daemon service with the binary in $1, as
 // syncResolveArg reads it. It prints what install-service said, one out=

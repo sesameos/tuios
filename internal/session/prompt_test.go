@@ -215,9 +215,8 @@ func TestPromptEndsWithAReason(t *testing.T) {
 		t.Fatalf("close push %+v, want reason cancelled", cl)
 	}
 
-	start := time.Now()
 	got := result(t, c.call(t, `{"id":1,"verb":"prompt","params":{"kind":"input","title":"Name?","timeout":300}}`))
-	if got["status"] != PromptTimeout || time.Since(start) > 5*time.Second {
+	if got["status"] != PromptTimeout {
 		t.Fatalf("after the wait: %v, want timeout", got)
 	}
 	nextPush(t, pushes, "open before the timeout")

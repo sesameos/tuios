@@ -50,6 +50,8 @@ type seqParser struct {
 	oscBEL bool
 
 	dcsLeadEsc bool
+
+	putBytes int
 }
 
 func newSeqParser(dataCap int) *seqParser {
@@ -263,6 +265,7 @@ func (p *seqParser) releaseData() {
 }
 
 func (p *seqParser) put(b byte) {
+	p.putBytes++
 	if p.dataLen == len(p.data) {
 		if p.dataLen >= p.dataCap {
 			return

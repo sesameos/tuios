@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -166,15 +167,16 @@ func TestAskTranscriptReplyUnjoinedReturnsImmediately(t *testing.T) {
 	sess := makeSessionWithWindow(t, d, "no-transcript")
 	win := sess.GetState().Windows[0].ID
 
-	start := time.Now()
-	reply, ok := d.askTranscriptReply(sess, win, askMark{}, start, "hello")
-	elapsed := time.Since(start)
-	if ok || reply != "" {
-		t.Fatalf("unjoined pane returned (%q, %v), want (\"\", false)", reply, ok)
-	}
-	if elapsed >= askTranscriptWait/2 {
-		t.Fatalf("unjoined pane waited %v before returning", elapsed)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		reply, ok := d.askTranscriptReply(sess, win, askMark{}, start, "hello")
+		if ok || reply != "" {
+			t.Fatalf("unjoined pane returned (%q, %v), want (\"\", false)", reply, ok)
+		}
+		if waited := time.Since(start); waited != 0 {
+			t.Fatalf("unjoined pane waited %v before returning, want none", waited)
+		}
+	})
 }
 
 // TestAskTranscriptReplyAlreadyJoinedAntigravity verifies that subsequent asks

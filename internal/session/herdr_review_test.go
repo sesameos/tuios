@@ -93,7 +93,9 @@ func herdrGoroutinesSettle(limit int, within time.Duration) int {
 // TestWaitsEndWithTheirClient: a wait whose client closes the connection
 // ends, on the herdr socket and on the verb socket, instead of holding its
 // goroutine and event subscription until a timeout an hour away. A timeout
-// past 24 hours, or one that would overflow, is refused.
+// past 24 hours, or one that would overflow, is refused. An accepted one would
+// hold the call past the client's own read deadline, so only a refusal
+// answers.
 func TestWaitsEndWithTheirClient(t *testing.T) {
 	d, sp := startTestDaemon(t)
 	sess := makeSessionWithWindow(t, d, "w")
@@ -126,12 +128,11 @@ func TestWaitsEndWithTheirClient(t *testing.T) {
 		t.Errorf("%d goroutines before, %d after %d waits whose clients closed: the waits outlived their clients", before, after, 2*n)
 	}
 	for _, timeout := range []int64{86_400_001, 1 << 62} {
-		start := time.Now()
 		_, e := herdrCallAs(t, sp, "pane.wait_for_output", map[string]any{
 			"pane_id": herdrPaneID(sess.ID, w), "source": "recent",
 			"match": map[string]any{"type": "substring", "value": "never-printed-zzz"}, "timeout_ms": timeout})
-		if !strings.HasPrefix(e, "invalid_params") || time.Since(start) > 5*time.Second {
-			t.Errorf("timeout_ms %d answered %q after %v, want invalid_params at once", timeout, e, time.Since(start))
+		if !strings.HasPrefix(e, "invalid_params") {
+			t.Errorf("timeout_ms %d answered %q, want invalid_params", timeout, e)
 		}
 	}
 }

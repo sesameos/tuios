@@ -50,6 +50,8 @@ Set these in the shell that starts tuios, or in the environment of a service.
 | `TUIOS_TRP_TOKEN` | An agent token for tuios connect and tuios cp to give a TRP server in place of an SSH key. --token-file reads it from a file instead. |
 | `TUIOS_WEB_PASSWORD` | The password for tuios-web, in place of a flag, so it does not show in the process list. |
 | `TUIOS_WORKTREE_DIR` | The folder new worktrees go in, in place of the default. |
+| `TUIOS_WRAPPED` | The binary a wrapper program runs, set by that wrapper beside TUIOS_WRAPPER. TUIOS_WRAPPER counts only in the tuios that is this binary. |
+| `TUIOS_WRAPPER` | A wrapper program that runs tuios with its own settings, such as the one the Nix flake's lib.configure builds, names itself here. Service units, links and resume commands then run the wrapper. [daemon] binary wins over it. |
 
 ## Timings and limits
 

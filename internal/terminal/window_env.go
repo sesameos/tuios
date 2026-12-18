@@ -9,6 +9,7 @@ import (
 
 	"github.com/Gaurav-Gosain/tuios/internal/config"
 	"github.com/Gaurav-Gosain/tuios/internal/guestenv"
+	"github.com/Gaurav-Gosain/tuios/internal/shellinteg"
 )
 
 var (
@@ -46,12 +47,15 @@ func guestBaseEnv() []string {
 	return guestenv.WithoutHostMultiplexer(os.Environ())
 }
 
-func detectShell() (shell string, integration, login bool) {
+func detectShell() (shell string, integration, login bool, setup shellinteg.Options) {
 	cfg, err := config.LoadUserConfig()
 	if err != nil {
 		cfg = nil
 	}
-	return config.ResolveShell(cfg), cfg == nil || config.ShellIntegrationOn(cfg.Shell.Integration), cfg != nil && cfg.Shell.Login
+	if cfg != nil {
+		setup = shellinteg.Options{Kind: config.ShellKindOf(cfg.Shell.Kind), Dir: cfg.Shell.IntegrationDir}
+	}
+	return config.ResolveShell(cfg), cfg == nil || config.ShellIntegrationOn(cfg.Shell.Integration), cfg != nil && cfg.Shell.Login, setup
 }
 
 type guestTerm struct {

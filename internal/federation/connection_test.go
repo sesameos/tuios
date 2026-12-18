@@ -112,12 +112,13 @@ func TestAStalledConnectionDoesNotStallTheLink(t *testing.T) {
 	default:
 	}
 
-	t0 := time.Now()
 	if _, err := m.Call(ctx, "build", "list-sessions", nil); err != nil {
 		t.Fatalf("ASSERTION: the link stopped answering behind a stalled connection: %v", err)
 	}
-	if took := time.Since(t0); took > time.Second {
-		t.Fatalf("ASSERTION: a listing took %v behind a stalled connection", took)
+	select {
+	case <-s.closed:
+		t.Fatalf("ASSERTION: the listing answered only after the read loop dropped the stalled connection")
+	default:
 	}
 
 	dec := json.NewDecoder(conn)

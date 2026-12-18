@@ -77,15 +77,16 @@ once a command has run there, and run refuses it.`,
   tuios doctor shell -s work --json`,
 		Args: cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			preferred, integration := "", config.ShellIntegrationAuto
+			preferred, integration, kind := "", config.ShellIntegrationAuto, ""
 			if cfg, err := config.LoadUserConfig(); err == nil && cfg != nil {
 				preferred = cfg.Appearance.PreferredShell
 				if !config.ShellIntegrationOn(cfg.Shell.Integration) {
 					integration = config.ShellIntegrationOff
 				}
+				kind = config.ShellKindOf(cfg.Shell.Kind)
 			}
 			shell, _ := config.ShellFor(preferred)
-			report := doctorShell(sessionName, liveShellPanes, shell, integration)
+			report := doctorShell(sessionName, liveShellPanes, shell, kind, integration)
 			return printDoctorShell(os.Stdout, report, asJSON)
 		},
 	}
@@ -156,12 +157,15 @@ func liveShellPanes(only string) ([]shellPane, bool) {
 	return out, true
 }
 
-func doctorShell(only string, panes func(string) ([]shellPane, bool), loginShell, integration string) doctorShellReport {
+func doctorShell(only string, panes func(string) ([]shellPane, bool), loginShell, kind, integration string) doctorShellReport {
 	r := doctorShellReport{Shell: filepath.Base(loginShell), Integration: integration}
 	if loginShell == "" {
 		r.Shell = ""
 	}
-	r.SetUpByTuios = config.ShellIntegrationOn(integration) && shellinteg.Shell(loginShell) != ""
+	if k := shellinteg.Shell(loginShell, kind); k != "" {
+		r.Shell = k
+	}
+	r.SetUpByTuios = config.ShellIntegrationOn(integration) && shellinteg.Shell(loginShell, kind) != ""
 	r.Panes, r.DaemonRunning = panes(only)
 	for _, p := range r.Panes {
 		if !p.Marks || p.PromptOnly {

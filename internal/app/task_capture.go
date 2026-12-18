@@ -13,6 +13,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/Gaurav-Gosain/tuios/internal/agentspawn"
 	"github.com/Gaurav-Gosain/tuios/internal/composer"
 	"github.com/Gaurav-Gosain/tuios/internal/config"
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
@@ -520,7 +521,7 @@ func (m *OS) taskCaptureFile(start bool) tea.Cmd {
 			if local && where == "" {
 				sp["env"] = map[string]string{"PATH": os.Getenv("PATH")}
 			}
-			raw, err := start("start-agent", sp, spawnStartTimeout)
+			raw, err := start("start-agent", sp, agentspawn.StartTimeout)
 			if err != nil {
 				return tcStartedMsg{warn: true, text: filed + " " + agent.cmd + " did not start: " + err.Error()}
 			}

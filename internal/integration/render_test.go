@@ -153,11 +153,11 @@ func TestRenderOmarchyIsWhatInstallWrites(t *testing.T) {
 	if _, err := OmarchyInstall(env, "/opt/tuios/bin/tuios", nil, false); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	r, err := RenderOmarchy(env, "/opt/tuios/bin/tuios")
+	r, err := RenderOmarchy(env, "/opt/tuios/bin/tuios", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkRendered(t, r, map[string]string{AnchorHome: env.Home})
+	checkRendered(t, r, map[string]string{AnchorHome: env.Home, AnchorOmarchyPlugin: OmarchyPluginDir(env)})
 }
 
 // TestRenderedEntriesReadAsCurrent: entries placed from render's output, the

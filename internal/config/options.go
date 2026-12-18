@@ -2139,6 +2139,12 @@ var optionSpecs = []Option{
 		Description: "Start the shell of each new pane as a login shell, as a macOS terminal does. Then it reads .zprofile, .bash_profile or .profile",
 	},
 	{
+		Path: "shell.kind", Type: OptionString, Section: "appearance",
+		Description: "Which shell new panes start, for a shell whose file name does not say: bash or zsh. auto goes by the name",
+		Accepted:    ShellKinds,
+		Fallback:    ShellKindAuto,
+	},
+	{
 		Path: "paste_buffers.limit", Type: OptionInt, Section: "selection",
 		Description: "How many yanks to keep to paste again. When it is full, the oldest goes. 0 keeps none.",
 		Min:         0, Max: 1000,

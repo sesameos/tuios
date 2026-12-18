@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
+	"github.com/Gaurav-Gosain/tuios/internal/selfbin"
 	"github.com/Gaurav-Gosain/tuios/internal/serverscope"
 	"github.com/Gaurav-Gosain/tuios/internal/service"
 	"github.com/Gaurav-Gosain/tuios/internal/session"
@@ -23,11 +24,14 @@ func serviceName() string { return service.Name(serverscope.Name()) }
 
 func serviceSpec(binary string) (service.Spec, error) {
 	if binary == "" {
-		b, err := stableTuiosPath()
+		b, err := selfbin.Stable()
 		if err != nil {
 			return service.Spec{}, errfmt.Errorf("find the tuios binary: %w", err)
 		}
-		binary = b
+		if b.Versioned {
+			fmt.Fprintf(os.Stderr, "Warning: %s changes when tuios is upgraded, and the service keeps running the old build. Set [daemon] binary, or put tuios on PATH, or pass --binary with a path that stays the same.\n", b.Path)
+		}
+		binary = b.Path
 	}
 	if !filepath.IsAbs(binary) {
 		return service.Spec{}, errfmt.Errorf("--binary must be an absolute path, not %q", binary)
@@ -85,7 +89,7 @@ the service when it starts again. See docs/SESSIONS.md.`,
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show the service file and change nothing")
-	cmd.Flags().StringVar(&binary, "binary", "", "The tuios the service runs (default the tuios on PATH)")
+	cmd.Flags().StringVar(&binary, "binary", "", "The tuios the service runs (default [daemon] binary, else the tuios on PATH when it is this tuios)")
 	return cmd
 }
 
@@ -134,6 +138,70 @@ func writeLingerAdvice(out io.Writer, st service.Status) {
 		return
 	}
 	fmt.Fprintf(out, "Linger is off. The daemon stops when you log out, and does not start at boot. To turn linger on, run: loginctl enable-linger %[1]s. If that fails, run: sudo loginctl enable-linger %[1]s\n", st.User)
+}
+
+func defaultServiceUnitSocket() string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	dir := "%t/tuios"
+	if name := serverscope.Name(); name != "" {
+		dir = serverscope.SocketDir(dir)
+	}
+	return dir + "/tuios.sock"
+}
+
+func newDaemonServiceUnitCommand() *cobra.Command {
+	var binary, shell, socket string
+	var args, env []string
+	cmd := &cobra.Command{
+		Use:   "service-unit",
+		Short: "Print the daemon service install-service writes, from flags alone",
+		Long: `Print the service file 'tuios daemon install-service' writes, for the binary,
+shell, socket, environment and daemon arguments given as flags. It asks no
+service manager, reads no file and writes none, so a package build or a
+configuration module (a Nix module, a provisioning tool) generates the same
+unit install-service would.
+
+On Linux --socket may name the runtime folder with systemd's %t and the home
+folder with %h. The default is %t/tuios/tuios.sock, the socket of the default
+daemon, or the socket of the server --server names. A client that finds the
+unit in systemd's user unit path starts the daemon through it when its
+socket is the one the unit names.`,
+		Example: `  tuios daemon service-unit --binary /nix/store/...-tuios/bin/tuios --shell /nix/store/...-bash/bin/bash`,
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !filepath.IsAbs(binary) {
+				return errfmt.Errorf("--binary must be an absolute path, not %q", binary)
+			}
+			for _, kv := range env {
+				if k, _, ok := strings.Cut(kv, "="); !ok || k == "" {
+					return errfmt.Errorf("--env %q: want NAME=VALUE", kv)
+				}
+			}
+			if name := serverscope.Name(); name != "" {
+				env = append([]string{"TUIOS_SERVER=" + name}, env...)
+			}
+			text, err := service.Unit(service.Spec{
+				Name: serviceName(), Binary: binary, Shell: shell, Socket: socket, Env: env, Args: args,
+			})
+			if errors.Is(err, service.ErrUnsupported) {
+				return unsupportedServiceError(err)
+			}
+			if err != nil {
+				return err
+			}
+			_, err = io.WriteString(cmd.OutOrStdout(), text)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&binary, "binary", "", "The absolute path of the tuios the service runs (required)")
+	cmd.Flags().StringVar(&shell, "shell", "", "The login shell the daemon starts through (default /bin/sh)")
+	cmd.Flags().StringVar(&socket, "socket", defaultServiceUnitSocket(), "The socket the daemon serves, named in the unit")
+	cmd.Flags().StringArrayVar(&env, "env", nil, "A variable the unit sets for the daemon, NAME=VALUE. Repeatable")
+	cmd.Flags().StringArrayVar(&args, "arg", nil, "An argument for tuios daemon, after --service. Repeatable")
+	_ = cmd.MarkFlagRequired("binary")
+	return cmd
 }
 
 func newDaemonUninstallServiceCommand() *cobra.Command {
@@ -222,7 +290,7 @@ func startDaemonThroughService() bool {
 	if !service.Serves(name, socket) {
 		return false
 	}
-	if st := service.Get(name); st.Binary != "" && !sameFile(st.Binary, mustExecutable()) {
+	if st := service.Get(name); st.Binary != "" && !selfbin.SameFile(st.Binary, selfbin.Running()) {
 		fmt.Fprintf(os.Stderr, "The service %s runs %s, not this tuios. tuios starts the daemon without the service. To change the service, run: tuios daemon install-service\n", name, st.Binary)
 		return false
 	}
@@ -235,29 +303,6 @@ func startDaemonThroughService() bool {
 		return false
 	}
 	return waitForDaemon(daemonStartTimeout)
-}
-
-func mustExecutable() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	return exe
-}
-
-func sameFile(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	fa, err := os.Stat(a)
-	if err != nil {
-		return false
-	}
-	fb, err := os.Stat(b)
-	if err != nil {
-		return false
-	}
-	return os.SameFile(fa, fb)
 }
 
 func runServiceDaemon(noRestore bool) error {

@@ -55,41 +55,25 @@ func fixPaneState() *PaneState {
 	return m
 }
 
-// TestEncodeBudget is the perf budget of the generated encoder: at most 2x
-// the time of the hand encoder on the same message, measured in one run.
+// TestEncodeBudget holds the generated encoder to the hand encoder's work: the
+// same bytes for the same message, and no allocation into a buffer with room.
+// Both are exact on any machine; BenchmarkEncode times the two side by side.
 func TestEncodeBudget(t *testing.T) {
-	if testing.Short() {
-		t.Skip("timing test")
-	}
 	in, ag := fixInput(), fixAgentState()
 	buf := make([]byte, 0, 256)
 	cases := []struct {
 		name      string
-		gen, hand func()
+		gen, hand func([]byte) []byte
 	}{
-		{"Input", func() { buf = in.AppendProto(buf[:0]) }, func() { buf = handInput(buf[:0], in) }},
-		{"AgentState", func() { buf = ag.AppendProto(buf[:0]) }, func() { buf = handAgentState(buf[:0], ag) }},
+		{"Input", in.AppendProto, func(b []byte) []byte { return handInput(b, in) }},
+		{"AgentState", ag.AppendProto, func(b []byte) []byte { return handAgentState(b, ag) }},
 	}
 	for _, c := range cases {
-		run := func(fn func()) float64 {
-			best := 0.0
-			for range 5 {
-				r := testing.Benchmark(func(b *testing.B) {
-					for b.Loop() {
-						fn()
-					}
-				})
-				ns := float64(r.T.Nanoseconds()) / float64(r.N)
-				if best == 0 || ns < best {
-					best = ns
-				}
-			}
-			return best
+		if g, h := c.gen(nil), c.hand(nil); string(g) != string(h) {
+			t.Errorf("%s: the generated encoder wrote %x, the hand encoder %x", c.name, g, h)
 		}
-		g, h := run(c.gen), run(c.hand)
-		t.Logf("%s: generated %.1f ns, hand %.1f ns, ratio %.2f", c.name, g, h, g/h)
-		if g > 2*h {
-			t.Errorf("%s: generated encoder %.1f ns is over 2x the hand encoder %.1f ns", c.name, g, h)
+		if n := testing.AllocsPerRun(100, func() { buf = c.gen(buf[:0]) }); n != 0 {
+			t.Errorf("%s: AppendProto into a buffer with room allocates %v times", c.name, n)
 		}
 	}
 	ps := fixPaneState()

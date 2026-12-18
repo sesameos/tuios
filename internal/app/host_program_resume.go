@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/Gaurav-Gosain/tuios/internal/selfbin"
 	"github.com/Gaurav-Gosain/tuios/internal/serverscope"
 	"tuios.dev/progresume"
 )
@@ -19,11 +20,11 @@ type hostResume struct {
 
 func (m *OS) hostResumeArgv() []string {
 	if m.hostResume.bin == "" {
-		bin, err := os.Executable()
+		self, err := selfbin.Stable()
 		if err != nil {
 			return nil
 		}
-		m.hostResume.bin = bin
+		m.hostResume.bin = self.Path
 	}
 	argv := []string{m.hostResume.bin}
 	if name := serverscope.Name(); name != "" {

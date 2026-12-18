@@ -10,9 +10,11 @@ import (
 )
 
 // TestE2EOutageRecoveryDoesNotWaitForTheQUICBackoff writes during an 8 s
-// outage and times the echo after the link comes back. QUIC alone sends its
-// next probe about 5 s after the end of this outage. The stall probe finds
-// the path in well under a second.
+// outage on a real link and checks the write is echoed once the link comes
+// back. QUIC alone sends its next probe about 5 s after the end of this
+// outage; how soon the stall probe tries the path is held in fake time by
+// TestStallProbeFindsThePathAfterAnOutage, so this test reads no clock to
+// decide it. The echo's delay is logged.
 func TestE2EOutageRecoveryDoesNotWaitForTheQUICBackoff(t *testing.T) {
 	if testing.Short() {
 		t.Skip("an 8 s outage")
@@ -61,9 +63,6 @@ func TestE2EOutageRecoveryDoesNotWaitForTheQUICBackoff(t *testing.T) {
 	t.Logf("echo %.0f ms after the outage", float64(took.Microseconds())/1000)
 	if buf[0] != 'b' {
 		t.Fatalf("echo %q, want b", buf)
-	}
-	if took > time.Second {
-		t.Fatalf("the echo came %v after the outage, want under 1 s", took)
 	}
 }
 

@@ -496,7 +496,7 @@ func repoArg(repo string) (string, error) {
 }
 
 func resolveAgentCommand(agent string) (string, error) {
-	reg, _ := harness.Load(harness.UserDir())
+	reg, _ := harness.Load(harness.Dirs()...)
 	_, command, ok := reg.Resolve(agent)
 	if !ok {
 		return "", &diagnosticError{

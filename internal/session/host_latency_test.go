@@ -11,7 +11,10 @@ import (
 // the relay, against the same keystroke on a local attach, with no network in
 // between. The far daemon runs cat, so the echo is the PTY's own and nothing
 // else is on the path. It logs the medians; a real link adds one network
-// round trip on top of the through-host number.
+// round trip on top of the through-host number. The medians are a measurement
+// to read, not a pass condition: a clock reading on a shared runner cannot
+// tell a sleep on the path from load. What fails it is a keystroke that never
+// echoes.
 func TestKeystrokeRoundTripThroughAHost(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing")
@@ -90,7 +93,4 @@ func TestKeystrokeRoundTripThroughAHost(t *testing.T) {
 	localMedian := measure(local, localPTY, rounds)
 	throughMedian := measure(through, farPTY, rounds)
 	t.Logf("keystroke to echo, median of %d: local %v, through a host %v (no network in between)", rounds, localMedian, throughMedian)
-	if throughMedian > 50*time.Millisecond {
-		t.Errorf("a keystroke through the relay took %v; something on the path is sleeping", throughMedian)
-	}
 }

@@ -19,7 +19,6 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"os/exec"
 	"os/signal"
 	"os/user"
 	"path/filepath"
@@ -34,6 +33,7 @@ import (
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 	"github.com/Gaurav-Gosain/tuios/internal/hostsetup"
 	"github.com/Gaurav-Gosain/tuios/internal/jsonx"
+	"github.com/Gaurav-Gosain/tuios/internal/selfbin"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/crypto/ssh"
@@ -152,7 +152,7 @@ code and the fingerprint on the phone with the ones here before you accept.`,
 	f.StringSliceVar(&o.advertisePair, "advertise-pair", nil, "The pairing addresses for the phone, as HOST:PORT. They replace the addresses tuios finds")
 	f.StringVar(&o.hostKey, "host-key", "", "The ssh host public key to give the phone (default the first of /etc/ssh/ssh_host_{ed25519,ecdsa,rsa}_key.pub)")
 	f.IntVar(&o.sshPort, "ssh-port", 22, "Port of the ssh server, for the addresses tuios finds")
-	f.StringVar(&o.command, "command", "", "Path of tuios in the forced command (default the tuios on PATH when it is this tuios)")
+	f.StringVar(&o.command, "command", "", "Path of tuios in the forced command (default [daemon] binary, else the tuios on PATH when it is this tuios)")
 	return cmd
 }
 
@@ -579,33 +579,18 @@ func loadPairHostKey(path string) (pairHostKey, error) {
 		"Do not give it a user key such as ~/.ssh/id_ed25519.pub")
 }
 
-func stableSelfPath() (path string, onPath bool, err error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", false, err
-	}
-	found, err := exec.LookPath("tuios")
-	if err == nil {
-		found, err = filepath.Abs(found)
-	}
-	if err == nil && pairSameFile(found, exe) {
-		return found, true, nil
-	}
-	return exe, false, nil
-}
-
 func pairTuiosPath(given string, stderr io.Writer) (string, error) {
 	p := given
 	if p == "" {
-		exe, onPath, err := stableSelfPath()
+		self, err := selfbin.Stable()
 		if err != nil {
 			return "", errfmt.Errorf("cannot find the path of tuios: %w. Use --command", err)
 		}
-		p = exe
-		if !onPath {
-			fmt.Fprintf(stderr, "Warning: tuios is not on PATH, or the tuios on PATH is another binary. The key runs %s. When that file moves, for example after an upgrade, the phone cannot connect. Use --command to give a path that stays the same.\n", exe)
+		p = self.Path
+		if !self.OnPath && !self.Declared {
+			fmt.Fprintf(stderr, "Warning: tuios is not on PATH, or the tuios on PATH is another binary. The key runs %s. When that file moves, for example after an upgrade, the phone cannot connect. Use --command to give a path that stays the same.\n", p)
 		}
-		if strings.Contains(p, "/nix/store/") || strings.Contains(p, "/Cellar/") {
+		if self.Versioned {
 			fmt.Fprintf(stderr, "Warning: %s changes when tuios is upgraded. Use --command to give a path that stays the same.\n", p)
 		}
 	}
@@ -632,18 +617,6 @@ func pairTuiosPath(given string, stderr io.Writer) (string, error) {
 		p = "'" + p + "'"
 	}
 	return p, nil
-}
-
-func pairSameFile(a, b string) bool {
-	fa, err := os.Stat(a)
-	if err != nil {
-		return false
-	}
-	fb, err := os.Stat(b)
-	if err != nil {
-		return false
-	}
-	return os.SameFile(fa, fb)
 }
 
 func discoverPairAddrs(machines []federation.TailnetMachine) []pairAddr {

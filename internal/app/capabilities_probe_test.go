@@ -7,33 +7,31 @@ import (
 	"time"
 )
 
-func probeReply(t *testing.T, reply string, timeout time.Duration) (string, time.Duration) {
-	t.Helper()
+// TestProbeStopsOnDA1: the read ends at the DA1 answer, not at the timeout.
+// The pipe's write end stays open and the timeout is an hour, so the call
+// returns only by recognising DA1; a read still waiting at the test's guard
+// was waiting for its timeout.
+func TestProbeStopsOnDA1(t *testing.T) {
+	reply := "\x1b[4;1080;1920t\x1b[6;20;9t\x1b_Gi=1;OK\x1b\\\x1b[?62;4c"
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("pipe: %v", err)
 	}
 	defer func() { _ = r.Close() }()
 	defer func() { _ = w.Close() }()
-
 	if _, err := w.WriteString(reply); err != nil {
 		t.Fatalf("write reply: %v", err)
 	}
 
-	start := time.Now()
-	got := readTTYResponse(r, timeout, da1Response().MatchString)
-	return got, time.Since(start)
-}
-
-func TestProbeStopsOnDA1(t *testing.T) {
-	reply := "\x1b[4;1080;1920t\x1b[6;20;9t\x1b_Gi=1;OK\x1b\\\x1b[?62;4c"
-
-	got, elapsed := probeReply(t, reply, probeTimeout)
-	if got != reply {
-		t.Fatalf("probe lost part of the reply:\n got %q\nwant %q", got, reply)
-	}
-	if limit := probeTimeout / 10; elapsed > limit {
-		t.Errorf("probe waited %s for a complete reply, expected well under %s", elapsed, limit)
+	got := make(chan string, 1)
+	go func() { got <- readTTYResponse(r, time.Hour, da1Response().MatchString) }()
+	select {
+	case s := <-got:
+		if s != reply {
+			t.Fatalf("probe lost part of the reply:\n got %q\nwant %q", s, reply)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the probe was still reading at the test's guard: it did not stop at the DA1 answer")
 	}
 }
 

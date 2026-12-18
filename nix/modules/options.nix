@@ -13,6 +13,61 @@ let
   cfg = config.programs.tuios;
   toml = pkgs.formats.toml { };
   tuiosLib = import ../lib.nix;
+
+  # nix/options.json is written from tuios's option registry and held to it
+  # by TestNixOptionsMatchRegistry, so every option tuios list-options shows
+  # is declared here with its type: a string with accepted values is an enum,
+  # an int with a range is bounded. Each table also takes keys it does not
+  # declare (the file-only keys and tables such as [hosts.NAME]), as TOML. An
+  # option left unset is not written to nix.toml, so tuios's own default
+  # applies.
+  registry = lib.importJSON ../options.json;
+  typeOf =
+    o:
+    if o.type == "bool" then
+      lib.types.bool
+    else if o.type == "int" then
+      (
+        if o ? range then
+          lib.types.ints.between (builtins.elemAt o.range 0) (builtins.elemAt o.range 1)
+        else
+          lib.types.int
+      )
+    else if o ? accepted then
+      lib.types.enum o.accepted
+    else
+      lib.types.str;
+  leaves = builtins.foldl' (
+    acc: o:
+    lib.recursiveUpdate acc (
+      lib.setAttrByPath (lib.splitString "." o.path) {
+        _leaf = lib.mkOption {
+          type = lib.types.nullOr (typeOf o);
+          default = null;
+          inherit (o) description;
+        };
+      }
+    )
+  ) { } registry;
+  declare = lib.mapAttrs (
+    _: v:
+    v._leaf or (lib.mkOption {
+      type = table v;
+      default = { };
+    })
+  );
+  table =
+    tree:
+    lib.types.submodule {
+      freeformType = toml.type;
+      options = declare tree;
+    };
+  prune =
+    v:
+    if builtins.isAttrs v then
+      lib.filterAttrs (_: x: x != null && x != { }) (lib.mapAttrs (_: prune) v)
+    else
+      v;
 in
 {
   options.programs.tuios = {
@@ -26,7 +81,7 @@ in
     };
 
     settings = lib.mkOption {
-      inherit (toml) type;
+      type = table leaves;
       default = { };
       example = lib.literalExpression ''
         {
@@ -36,11 +91,27 @@ in
         }
       '';
       description = ''
-        tuios configuration, rendered to TOML. `tuios list-options` lists
-        every settable option. The file is read-only in the store and is
+        tuios configuration, rendered to TOML. Every option `tuios
+        list-options` lists is declared with its type (from nix/options.json,
+        generated from tuios's option registry); keys set in the file only
+        are taken as TOML. The file is read-only in the store and is
         layered under `~/.config/tuios/local.toml`, which tuios writes when
         it exists, and under a user-owned `~/.config/tuios/config.toml`,
         which replaces it.
+      '';
+    };
+
+    plugins = lib.mkOption {
+      type = lib.types.attrsOf lib.types.path;
+      default = { };
+      example = lib.literalExpression ''{ "tuios.pr-status" = "''${tuios.src}/plugins/pr-status"; }'';
+      description = ''
+        Plugin folders, each holding a tuios-plugin.toml or herdr-plugin.toml,
+        by plugin id (the id in the manifest, which [plugins] enabled names). They are placed in the store configuration folder's
+        plugins folder and enabled. That configuration approves a tuios
+        plugin there, with the grants its manifest asks for, so it runs with
+        no answer on the machine (`tuios plugins list --json` reports origin
+        shared and approval declared).
       '';
     };
 
@@ -49,7 +120,8 @@ in
       readOnly = true;
       default = tuiosLib.configure {
         inherit pkgs;
-        inherit (cfg) package settings;
+        inherit (cfg) package plugins;
+        settings = prune cfg.settings;
       };
       defaultText = lib.literalExpression "package wrapped with settings";
       description = "The tuios package with the settings applied. Install this one.";

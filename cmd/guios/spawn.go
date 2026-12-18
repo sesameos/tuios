@@ -2,29 +2,24 @@ package main
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
-	"github.com/Gaurav-Gosain/tuios/internal/childproc"
-	"github.com/Gaurav-Gosain/tuios/internal/gitstate"
+	"github.com/Gaurav-Gosain/tuios/internal/agentspawn"
 	"github.com/Gaurav-Gosain/tuios/internal/guios/client"
 	"github.com/Gaurav-Gosain/tuios/internal/guios/proto"
-	"github.com/Gaurav-Gosain/tuios/internal/harness"
 	"github.com/Gaurav-Gosain/tuios/internal/session"
-	"github.com/Gaurav-Gosain/tuios/internal/worktree"
+	"github.com/Gaurav-Gosain/tuios/internal/shquote"
 
 	"github.com/Gaurav-Gosain/tuios/cmd/guios/locales"
 )
@@ -43,16 +38,18 @@ const (
 	spStart
 )
 
-const spawnMaxAttempts = 8
-
-const spawnStartTimeout = 5 * time.Minute
-
-var spawnCommon = []string{"claude-code", "codex", "gemini", "opencode"}
-
 type spawnAgent struct {
 	id, cmd   string
 	seen      int
 	installed bool
+}
+
+func (x spawnAgent) rank() agentspawn.Rank {
+	return agentspawn.Rank{ID: x.id, Cmd: x.cmd, Seen: x.seen, Installed: x.installed}
+}
+
+func (x spawnMachine) order() agentspawn.Machine {
+	return agentspawn.Machine{Up: x.up, LoadOK: x.loadOK, Cores: x.cores, Working: x.working, Load: x.load}
 }
 
 type spawnMachine struct {
@@ -206,7 +203,7 @@ func (a *App) spawnApplyPreset(s *spawnSheet, pr spawnPreset) {
 	if pr.Agent != "" && !pr.Folder && pr.Attempts > 0 {
 		s.where = "worktree"
 	}
-	s.attempts = min(max(pr.Attempts, 1), spawnMaxAttempts)
+	s.attempts = min(max(pr.Attempts, 1), agentspawn.MaxAttempts)
 	if pr.Agent != "" {
 		a.ck.spawnLast = pr.Agent
 	}
@@ -276,26 +273,7 @@ func (a *App) spawnPicked(s *spawnSheet) (string, []string) {
 }
 
 func (a *App) spawnSortAgentsAs(s *spawnSheet, picked string, vary []string) {
-	rank := func(x spawnAgent) int {
-		switch {
-		case x.seen > 0:
-			return 0
-		case x.installed:
-			return 1
-		case slices.Contains(spawnCommon, x.id):
-			return 2
-		}
-		return 3
-	}
-	common := func(x spawnAgent) int {
-		if i := slices.Index(spawnCommon, x.id); i >= 0 {
-			return i
-		}
-		return len(spawnCommon)
-	}
-	slices.SortStableFunc(s.agents, func(x, y spawnAgent) int {
-		return cmp.Or(cmp.Compare(rank(x), rank(y)), cmp.Compare(y.seen, x.seen), cmp.Compare(common(x), common(y)), cmp.Compare(x.cmd, y.cmd))
-	})
+	slices.SortStableFunc(s.agents, func(x, y spawnAgent) int { return agentspawn.CompareAgents(x.rank(), y.rank()) })
 	find := func(id string) int {
 		return max(slices.IndexFunc(s.agents, func(x spawnAgent) bool { return x.id == id }), 0)
 	}
@@ -320,7 +298,7 @@ func (a *App) spawnRank(s *spawnSheet) {
 	local := spawnMachine{name: cmp.Or(name, locales.HostThisComputer()), working: working[""], up: true}
 	if l := a.localLoad; l.LoadKnown() {
 		local.cores, local.load, local.loadOK = l.Cores, l.Load1, true
-	} else if load, ok := spawnLoadAvg(); ok {
+	} else if load, ok := agentspawn.LoadAvg(); ok {
 		local.cores, local.load, local.loadOK = runtime.NumCPU(), load, true
 	}
 	ms := []spawnMachine{local}
@@ -331,28 +309,7 @@ func (a *App) spawnRank(s *spawnSheet) {
 		}
 		ms = append(ms, m)
 	}
-	score := func(x spawnMachine) float64 {
-		cores := float64(min(max(x.cores, 1), 256))
-		free := 1 - min(max(x.load/float64(max(x.cores, 1)), 0), 1)
-		return cores*free - 0.5*float64(x.working)
-	}
-	slices.SortStableFunc(ms, func(x, y spawnMachine) int {
-		first := func(b bool) int {
-			if b {
-				return -1
-			}
-			return 1
-		}
-		switch {
-		case x.up != y.up:
-			return first(x.up)
-		case x.loadOK != y.loadOK:
-			return first(x.loadOK)
-		case x.loadOK:
-			return cmp.Compare(score(y), score(x))
-		}
-		return cmp.Compare(x.working, y.working)
-	})
+	slices.SortStableFunc(ms, func(x, y spawnMachine) int { return agentspawn.CompareMachines(x.order(), y.order()) })
 	s.machines, s.machine = ms, 0
 	for i, x := range ms {
 		if x.host == picked && x.up && picked != "" {
@@ -363,30 +320,11 @@ func (a *App) spawnRank(s *spawnSheet) {
 
 func readSpawnInfo(folder string) spawnInfo {
 	var info spawnInfo
-	if reg, _ := harness.Load(harness.UserDir()); reg != nil {
-		for _, id := range reg.IDs() {
-			cmd := reg.Lookup(id).Command()
-			_, err := exec.LookPath(cmd)
-			info.agents = append(info.agents, spawnAgent{id: id, cmd: cmd, installed: err == nil})
-		}
+	for _, a := range agentspawn.ReadAgents() {
+		info.agents = append(info.agents, spawnAgent{id: a.ID, cmd: a.Cmd, installed: a.Installed})
 	}
-	if st, ok := gitstate.Read(folder); ok {
-		info.repo, info.root, info.head = st.Repo, st.Root, st.Branch
-		if st.Detached {
-			info.head = ""
-		}
-		if d, ok := gitstate.ReadDirty(st.Root); ok {
-			info.dirty = d.Staged + d.Modified + d.Untracked
-		}
-		info.origin, _ = worktree.OriginURL(folder)
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		out, err := childproc.Git(ctx, st.Root, "for-each-ref", "--sort=-committerdate", "--count=30",
-			"--format=%(refname:short)", "refs/heads").Output()
-		cancel()
-		if err == nil {
-			info.branches = strings.Fields(string(out))
-		}
-	}
+	f := agentspawn.ReadFolder(folder)
+	info.repo, info.root, info.head, info.origin, info.dirty, info.branches = f.Repo, f.Root, f.Head, f.Origin, f.Dirty, f.Branches
 	return info
 }
 
@@ -472,7 +410,7 @@ func (a *App) spawnPickMachine(s *spawnSheet, i int) {
 }
 
 func (a *App) spawnSetAttempts(s *spawnSheet, n int) {
-	n = min(max(n, 1), spawnMaxAttempts)
+	n = min(max(n, 1), agentspawn.MaxAttempts)
 	if n > 1 && !s.worktree() {
 		if !s.spawnCanWorktree() {
 			s.notice, s.noticeAt = spawnNoWorktree(s), spAttempts
@@ -515,37 +453,8 @@ func (s *spawnSheet) followTask() {
 	if cur != "" && cur != s.branchAuto {
 		return
 	}
-	b := spawnBranchName(s.task.text)
+	b := agentspawn.BranchName(s.task.text)
 	s.branch, s.branchAuto = b, b
-}
-
-var spawnStopWords = map[string]bool{
-	"a": true, "an": true, "the": true, "to": true, "of": true, "and": true, "or": true, "for": true,
-	"in": true, "on": true, "at": true, "with": true, "is": true, "are": true, "be": true, "it": true,
-	"this": true, "that": true, "make": true, "please": true, "can": true, "you": true, "we": true, "i": true,
-}
-
-func spawnBranchName(task string) string {
-	if w := spawnTaskWords(task, 3); len(w) > 0 {
-		return "agent/" + strings.Join(w, "-")
-	}
-	return ""
-}
-
-func spawnTaskWords(task string, n int) []string {
-	var words []string
-	for _, w := range strings.FieldsFunc(strings.ToLower(task), func(r rune) bool {
-		return !(r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r)))
-	}) {
-		if spawnStopWords[w] || len(w) > 20 {
-			continue
-		}
-		words = append(words, w)
-		if len(words) == n {
-			break
-		}
-	}
-	return words
 }
 
 func (a *App) spawnAgentName(task string) string {
@@ -558,7 +467,7 @@ func (a *App) spawnAgentName(task string) string {
 	}
 	base := ""
 	for n := 3; n <= 6; n++ {
-		w := spawnTaskWords(task, n)
+		w := agentspawn.TaskWords(task, n)
 		if len(w) < n && n > 3 {
 			break
 		}
@@ -609,15 +518,11 @@ func (a *App) spawnSavePreset(s *spawnSheet, says bool) {
 	}
 }
 
-func spawnShellWord(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 func (s *spawnSheet) spec(i int) string {
 	ai := s.attemptAgent(i)
 	cmd := s.agents[ai].cmd
 	if model := strings.TrimSpace(s.model); model != "" && ai == s.agent {
-		return cmd + " --model " + spawnShellWord(model)
+		return cmd + " --model " + shquote.Quote(model)
 	}
 	return cmd
 }
@@ -797,14 +702,14 @@ func (a *App) spawnStart() {
 				params["human_nonce"] = nonce
 			}
 		}
-		raw, err := cl.LongVerb(verb, params, spawnStartTimeout)
+		raw, err := cl.LongVerb(verb, params, agentspawn.StartTimeout)
 		leftOut := ""
-		if verr, ok := errors.AsType[*session.VerbCallError](err); ok && params["task"] != nil && spawnTaskRefused(verr) {
+		if verr, ok := errors.AsType[*session.VerbCallError](err); ok && params["task"] != nil && agentspawn.TaskRefused(verr) {
 			leftOut = flat(verr.Message)
 			delete(params, "task")
 			delete(params, "task_session")
 			delete(params, "human_nonce")
-			raw, err = cl.LongVerb(verb, params, spawnStartTimeout)
+			raw, err = cl.LongVerb(verb, params, agentspawn.StartTimeout)
 		}
 		var res struct {
 			Session      string `json:"session"`
@@ -959,27 +864,6 @@ func spawnSaveImages(images []ckImage) ([]string, error) {
 		out = append(out, p)
 	}
 	return out, nil
-}
-
-func spawnLoadAvg() (float64, bool) {
-	b, err := os.ReadFile("/proc/loadavg")
-	if err != nil {
-		return 0, false
-	}
-	f, _, _ := strings.Cut(string(b), " ")
-	v, err := strconv.ParseFloat(f, 64)
-	return v, err == nil
-}
-
-func spawnTaskRefused(err *session.VerbCallError) bool {
-	if err.Hint == nil {
-		return false
-	}
-	switch err.Hint.Param {
-	case "task", "task_session", "human_nonce":
-		return true
-	}
-	return false
 }
 
 func (a *App) spawnSessionLabel(name string) string {

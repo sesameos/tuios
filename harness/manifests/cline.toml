@@ -7,7 +7,7 @@
 # rule that can never decline to answer, and no opinion is the honest answer
 # for a screen no rule recognises.
 
-schema_version = 1
+schema_version = 2
 id             = "cline"
 display_name   = "Cline"
 priority       = 50

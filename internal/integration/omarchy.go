@@ -9,6 +9,7 @@ import (
 
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 	"github.com/Gaurav-Gosain/tuios/internal/jsonx"
+	"github.com/Gaurav-Gosain/tuios/internal/pathroot"
 )
 
 // OmarchyID is the name integration install, status and uninstall take for
@@ -43,12 +44,12 @@ func OmarchyMenuPath(env Env) string {
 	return filepath.Join(OmarchyDir(env), "extensions", "omarchy-menu.jsonc")
 }
 
-func omarchyFiles(env Env, tuios string) map[string][]byte {
+func omarchyFiles(dir, tuios string) map[string][]byte {
 	a := assets()
 	word := func(s string) []byte { b, _ := jsonx.Marshal(s); return b }
 	manifest := bytes.Replace(a[omarchyAssets+"manifest.json"], []byte(`"command": "tuios"`), append([]byte(`"command": `), word(tuios)...), 1)
 	manifest = bytes.Replace(manifest, []byte(`"defaultValue": "tuios"`), append([]byte(`"defaultValue": `), word(tuios)...), 1)
-	manifest = bytes.Replace(manifest, []byte(`"menu": "tuios-menu"`), append([]byte(`"menu": `), word(omarchyMenuPath(env))...), 1)
+	manifest = bytes.Replace(manifest, []byte(`"menu": "tuios-menu"`), append([]byte(`"menu": `), word(filepath.Join(dir, omarchyMenuScript))...), 1)
 	return map[string][]byte{
 		"manifest.json":   manifest,
 		"Widget.qml":      a[omarchyAssets+"Widget.qml"],
@@ -56,16 +57,50 @@ func omarchyFiles(env Env, tuios string) map[string][]byte {
 	}
 }
 
-func omarchyMenuPath(env Env) string { return filepath.Join(OmarchyPluginDir(env), omarchyMenuScript) }
-
-func omarchyMenuRow(env Env) string {
+func omarchyMenuRow(dir string) string {
 	b, _ := jsonx.Marshal(struct {
 		Icon        string `json:"icon"`
 		Label       string `json:"label"`
 		Description string `json:"description"`
 		Action      string `json:"action"`
-	}{omarchyMenuGlyph, "tuios", "Agents that need you, the inbox and your sessions", shellWord(omarchyMenuPath(env))})
+	}{omarchyMenuGlyph, "tuios", "Agents that need you, the inbox and your sessions", shellWord(filepath.Join(dir, omarchyMenuScript))})
 	return `"tuios": ` + string(b) + ","
+}
+
+func omarchyManifestCommand(dir string) string {
+	data, err := readOptional(filepath.Join(dir, "manifest.json"))
+	if err != nil || data == nil {
+		return ""
+	}
+	var m struct {
+		BarWidget struct {
+			Defaults struct {
+				Command string `json:"command"`
+			} `json:"defaults"`
+		} `json:"barWidget"`
+	}
+	if jsonx.Unmarshal(data, &m) != nil {
+		return ""
+	}
+	return m.BarWidget.Defaults.Command
+}
+
+func omarchyDeclared(env Env) (string, bool) {
+	real, err := filepath.EvalSymlinks(OmarchyPluginDir(env))
+	if err != nil {
+		return "", false
+	}
+	if fi, err := os.Stat(real); err != nil || !fi.IsDir() || pathroot.CanCreateIn(real) {
+		return "", false
+	}
+	return real, true
+}
+
+func refuseDeclaredOmarchy(env Env) error {
+	if real, ok := omarchyDeclared(env); ok {
+		return errfmt.Errorf("%s is %s, a folder tuios cannot write, so the configuration that placed it owns the widget. Omarchy's files were left as they are; change that configuration instead", OmarchyPluginDir(env), real)
+	}
+	return nil
 }
 
 // OmarchyStatus is what integration status says about Omarchy.
@@ -73,6 +108,11 @@ type OmarchyStatus struct {
 	Dir, Plugin, Menu string
 	// Installed says Omarchy's config folder is there.
 	Installed bool
+	// Declared says the plugin folder resolves to a folder tuios cannot
+	// write, such as a Nix store path a configuration linked there; Source is
+	// that folder, and Command the tuios its manifest names.
+	Declared        bool
+	Source, Command string
 	// PluginState is missing, current, older or foreign.
 	PluginState string
 	// MenuRow is marked (install's row), by_hand (a tuios row of the
@@ -85,13 +125,12 @@ type OmarchyResult struct {
 	Notes []string
 }
 
-func omarchyPluginState(env Env, tuios string) (string, error) {
-	dir := OmarchyPluginDir(env)
+func omarchyPluginState(dir, tuios string) (string, error) {
 	if _, err := os.Stat(dir); err != nil {
 		return "missing", nil
 	}
 	state := "current"
-	for name, want := range omarchyFiles(env, tuios) {
+	for name, want := range omarchyFiles(dir, tuios) {
 		have, err := readOptional(filepath.Join(dir, name))
 		if err != nil {
 			return "", err
@@ -139,8 +178,8 @@ func withoutOmarchyRow(data []byte) []byte {
 	return []byte(strings.Join(kept, ""))
 }
 
-func withOmarchyRow(data []byte, env Env) ([]byte, error) {
-	row := "  " + omarchyMenuMarker + "\n  " + omarchyMenuRow(env) + "\n"
+func withOmarchyRow(data []byte, dir string) ([]byte, error) {
+	row := "  " + omarchyMenuMarker + "\n  " + omarchyMenuRow(dir) + "\n"
 	if strings.TrimSpace(string(data)) == "" || omarchyEmptyMenu(data) {
 		return []byte("{\n" + row + "}\n"), nil
 	}
@@ -164,17 +203,21 @@ func withOmarchyRow(data []byte, env Env) ([]byte, error) {
 
 // OmarchyInstall writes the plugin folder, adds the menu row, and has the
 // shell load and turn on the widget. force replaces a plugin folder that is
-// not one tuios wrote.
+// not one tuios wrote. A declared plugin folder (OmarchyStatus.Declared) is
+// refused, and nothing is written.
 func OmarchyInstall(env Env, tuios string, run OmarchyRunner, force bool) (OmarchyResult, error) {
 	var res OmarchyResult
+	if err := refuseDeclaredOmarchy(env); err != nil {
+		return res, err
+	}
 	if fi, err := os.Stat(OmarchyDir(env)); err != nil || !fi.IsDir() {
 		return res, errfmt.Errorf("omarchy is not set up here: %s is missing. Install Omarchy 4, then run this again", OmarchyDir(env))
 	}
-	state, err := omarchyPluginState(env, tuios)
+	dir := OmarchyPluginDir(env)
+	state, err := omarchyPluginState(dir, tuios)
 	if err != nil {
 		return res, err
 	}
-	dir := OmarchyPluginDir(env)
 	switch state {
 	case "foreign":
 		if !force {
@@ -185,7 +228,7 @@ func OmarchyInstall(env Env, tuios string, run OmarchyRunner, force bool) (Omarc
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return res, errfmt.Errorf("failed to make %s: %w", dir, err)
 		}
-		for name, data := range omarchyFiles(env, tuios) {
+		for name, data := range omarchyFiles(dir, tuios) {
 			path := filepath.Join(dir, name)
 			have, err := readOptional(path)
 			if err != nil {
@@ -195,7 +238,7 @@ func OmarchyInstall(env Env, tuios string, run OmarchyRunner, force bool) (Omarc
 				return res, err
 			}
 		}
-		if err := os.Chmod(omarchyMenuPath(env), 0o755); err != nil { //nolint:gosec // the menu script runs
+		if err := os.Chmod(filepath.Join(dir, omarchyMenuScript), 0o755); err != nil { //nolint:gosec // the menu script runs
 			return res, err
 		}
 		res.Notes = append(res.Notes, "Wrote the tuios agents widget to "+dir+".")
@@ -222,7 +265,7 @@ func OmarchyInstall(env Env, tuios string, run OmarchyRunner, force bool) (Omarc
 	if omarchyMenuState(have) == "by_hand" {
 		res.Notes = append(res.Notes, menu+" already has a tuios row of your own, so it was left as it is.")
 	} else {
-		out, err := withOmarchyRow(withoutOmarchyRow(have), env)
+		out, err := withOmarchyRow(withoutOmarchyRow(have), dir)
 		if err != nil {
 			return res, errfmt.Errorf("%s was left as it is: %w", menu, err)
 		}
@@ -241,10 +284,14 @@ func OmarchyInstall(env Env, tuios string, run OmarchyRunner, force bool) (Omarc
 }
 
 // OmarchyUninstall turns the widget off, removes the plugin folder tuios
-// wrote and the marked menu row. A plugin or row of the person's own stays.
+// wrote and the marked menu row. A plugin or row of the person's own stays. A
+// declared plugin folder is refused, and nothing is changed.
 func OmarchyUninstall(env Env, tuios string, run OmarchyRunner) (OmarchyResult, error) {
 	var res OmarchyResult
-	state, err := omarchyPluginState(env, tuios)
+	if err := refuseDeclaredOmarchy(env); err != nil {
+		return res, err
+	}
+	state, err := omarchyPluginState(OmarchyPluginDir(env), tuios)
 	if err != nil {
 		return res, err
 	}
@@ -295,13 +342,20 @@ func omarchyEmptyMenu(data []byte) bool {
 	return strings.Join(strings.Fields(string(data)), "") == "{}"
 }
 
-// OmarchyStatusOf reports the plugin folder and the menu row.
+// OmarchyStatusOf reports the plugin folder and the menu row. A declared
+// plugin folder is judged against what this build renders for that folder
+// running the tuios its manifest names.
 func OmarchyStatusOf(env Env, tuios string) (OmarchyStatus, error) {
 	st := OmarchyStatus{Dir: OmarchyDir(env), Plugin: OmarchyPluginDir(env), Menu: OmarchyMenuPath(env)}
 	if fi, err := os.Stat(st.Dir); err == nil && fi.IsDir() {
 		st.Installed = true
 	}
-	state, err := omarchyPluginState(env, tuios)
+	dir := st.Plugin
+	if real, ok := omarchyDeclared(env); ok {
+		st.Declared, st.Source, st.Command = true, real, omarchyManifestCommand(real)
+		dir, tuios = real, st.Command
+	}
+	state, err := omarchyPluginState(dir, tuios)
 	if err != nil {
 		return st, err
 	}

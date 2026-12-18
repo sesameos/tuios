@@ -80,6 +80,20 @@ type Spec struct {
 	// that choose its socket and folders, where they differ from what the
 	// service manager has. See CarriedEnv.
 	Env []string
+	// Args are more arguments for tuios daemon, after --service.
+	Args []string
+}
+
+// Unit is the text of the service install-service writes for s, from s
+// alone: it asks no service manager and reads no file, so a package build or
+// a configuration module can generate the same unit. On Linux the socket may
+// name the runtime folder with systemd's %t and the home folder with %h, and
+// a client expands them when it reads the unit.
+func Unit(s Spec) (string, error) {
+	if err := s.check(); err != nil {
+		return "", err
+	}
+	return unitText(s)
 }
 
 // Status is how a service stands.
@@ -134,16 +148,21 @@ func CarriedEnv(getenv func(string) string, manager map[string]string) []string 
 var loginShells = map[string]bool{"sh": true, "bash": true, "zsh": true, "fish": true, "dash": true, "ksh": true, "mksh": true}
 
 // LoginCommand is the command line that runs the daemon through the login
-// shell: shell -l -c 'exec BINARY daemon --service'. exec keeps the pid, so
-// the service manager's main process is the daemon. fish reads '\” as a
-// POSIX shell does, but not a backslash inside quotes, so a path with one
-// runs through /bin/sh. A shell that is not known runs /bin/sh too.
-func LoginCommand(shell, binary string) []string {
+// shell: shell -l -c 'exec BINARY daemon --service ARGS'. exec keeps the pid,
+// so the service manager's main process is the daemon. fish reads '\” as a
+// POSIX shell does, but not a backslash inside quotes, so a path or an
+// argument with one runs through /bin/sh. A shell that is not known runs
+// /bin/sh too.
+func LoginCommand(shell, binary string, args ...string) []string {
 	base := filepath.Base(shell)
-	if !filepath.IsAbs(shell) || !loginShells[base] || (base == "fish" && strings.Contains(binary, `\`)) {
+	if !filepath.IsAbs(shell) || !loginShells[base] || (base == "fish" && strings.Contains(binary+strings.Join(args, ""), `\`)) {
 		shell = "/bin/sh"
 	}
-	return []string{shell, "-l", "-c", "exec " + shquote.Quote(binary) + " daemon --service"}
+	line := "exec " + shquote.Quote(binary) + " daemon --service"
+	for _, a := range args {
+		line += " " + shquote.Quote(a)
+	}
+	return []string{shell, "-l", "-c", line}
 }
 
 func readMarkers(path string) (socket, binary string) {
@@ -161,7 +180,7 @@ func readMarkers(path string) (socket, binary string) {
 	}
 	for line := range strings.SplitSeq(string(data), "\n") {
 		if v, ok := value(line, socketMarker); ok && socket == "" {
-			socket = v
+			socket = expandMarker(v)
 		}
 		if v, ok := value(line, binaryMarker); ok && binary == "" {
 			binary = v
@@ -178,7 +197,7 @@ func sameSocket(a, b string) bool {
 }
 
 func (s Spec) check() error {
-	if !filepath.IsAbs(s.Binary) || strings.ContainsAny(s.Binary+s.Socket+s.Dir+strings.Join(s.Env, ""), "\n\r") {
+	if !filepath.IsAbs(s.Binary) || strings.ContainsAny(s.Binary+s.Socket+s.Dir+strings.Join(s.Env, "")+strings.Join(s.Args, ""), "\n\r") {
 		return errors.New("the binary must be an absolute path, and no path or variable may hold a line break")
 	}
 	return nil

@@ -82,6 +82,7 @@ func (d *Daemon) applyUserConfig(cfg *config.UserConfig, byPerson bool) {
 	d.manager.SetPreferredShell(cfg.Appearance.PreferredShell)
 	d.manager.SetShellIntegration(cfg.Shell.Integration)
 	d.manager.SetShellLogin(cfg.Shell.Login)
+	d.manager.SetShellSetup(cfg.Shell.Kind, cfg.Shell.IntegrationDir)
 	d.manager.SetHerdrProtocol(cfg.Agents.HerdrProtocol)
 	d.manager.SetAskpass(cfg.Agents.Askpass)
 	d.acpVersion.Store(int32(cfg.Agents.ACPVersionOr()))

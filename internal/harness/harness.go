@@ -11,10 +11,14 @@
 package harness
 
 import (
+	"log"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"tuios.dev/harness"
+
+	"github.com/Gaurav-Gosain/tuios/internal/confdirs"
 )
 
 // Registry is the library's registry with the tuios policy methods on it.
@@ -49,21 +53,66 @@ func (r *Registry) BoxDraft(id string, tail, shown []string) (draft, known bool)
 	return r.Registry.BoxDraft(id, tail, shown)
 }
 
-// UserDir is where a user's own manifests live. It follows XDG, so a manifest
-// dropped there is picked up on the next daemon start with no rebuild.
+// UserDir is where a user's own manifests live: TUIOS_HARNESS_DIR, else the
+// harnesses folder beside config.toml. A manifest dropped there is picked up
+// on the next daemon start with no rebuild.
 func UserDir() string {
 	if dir := os.Getenv("TUIOS_HARNESS_DIR"); dir != "" {
 		return dir
 	}
+	return confdirs.Write("harnesses")
+}
+
+func legacyUserDir() string {
 	base := os.Getenv("XDG_CONFIG_HOME")
 	if base == "" {
 		home, err := os.UserHomeDir()
-		if err != nil {
+		if err != nil || home == "" {
 			return ""
 		}
 		base = filepath.Join(home, ".config")
 	}
 	return filepath.Join(base, "tuios", "harnesses")
+}
+
+var moveLegacyOnce sync.Once
+
+func moveLegacyUserDir(logf func(string, ...any)) {
+	if os.Getenv("TUIOS_HARNESS_DIR") != "" {
+		return
+	}
+	legacy, cur := legacyUserDir(), UserDir()
+	if legacy == "" || filepath.Clean(legacy) == filepath.Clean(cur) {
+		return
+	}
+	if fi, err := os.Stat(legacy); err != nil || !fi.IsDir() {
+		return
+	}
+	if _, err := os.Stat(cur); err == nil {
+		logf("harness manifests are in %s and %s. tuios reads %s. Move what you want from %s into it, then remove %s", legacy, cur, cur, legacy, legacy)
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(cur), 0o700); err != nil {
+		logf("harness manifests stay in %s, which tuios no longer reads: %v. Move them to %s", legacy, err, cur)
+		return
+	}
+	if err := os.Rename(legacy, cur); err != nil {
+		logf("harness manifests stay in %s, which tuios no longer reads: %v. Move them to %s", legacy, err, cur)
+		return
+	}
+	logf("moved the harness manifests from %s to %s", legacy, cur)
+}
+
+// Dirs are the folders manifests load from, in the order Load lets a later
+// one win: the system and Nix configuration folders, then UserDir. A
+// person's manifest replaces a packaged one with the same id. The first call
+// moves the manifests from ~/.config/tuios/harnesses, where UserDir pointed on
+// every system before it followed config.toml, when only that folder holds
+// them. When both folders hold manifests it moves nothing and logs both.
+func Dirs() []string {
+	moveLegacyOnce.Do(func() { moveLegacyUserDir(log.Printf) })
+	dirs := confdirs.Read("harnesses")
+	return append(dirs[:len(dirs)-1], UserDir())
 }
 
 // The library types tuios names.

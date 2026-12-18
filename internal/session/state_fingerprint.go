@@ -133,6 +133,7 @@ func StateFingerprint(s *SessionState) uint64 {
 		str(w.AgentSessionHarness)
 		if k := w.AgentFlags; k != nil {
 			str(k.Harness)
+			str(k.Program)
 			num(len(k.Flags))
 			for _, f := range k.Flags {
 				str(f)

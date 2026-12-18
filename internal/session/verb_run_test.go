@@ -198,7 +198,9 @@ done`
 // prompts and not its commands. Before any command it looks like any other
 // shell at a prompt, so the first run types. When the shell comes back to a
 // prompt without marking the command, run says so at once rather than at the
-// timeout, and after that the pane is refused before anything is typed.
+// timeout, and after that the pane is refused before anything is typed. The
+// run's timeout is an hour, past the client's own read deadline, so only
+// noticing the unmarked command can answer it in time.
 func TestRunRefusesAShellThatMarksOnlyPrompts(t *testing.T) {
 	d, sp := startTestDaemon(t)
 	makeSessionWithWindow(t, d, "work")
@@ -207,13 +209,9 @@ func TestRunRefusesAShellThatMarksOnlyPrompts(t *testing.T) {
 	result(t, c.call(t, fmt.Sprintf(`{"id":1,"verb":"new-window","params":{"session":"work","name":"old-bash","command":%s,"focus":false}}`, cmd)))
 	waitForWindowField(t, c, "old-bash", "at_prompt", true)
 
-	start := time.Now()
-	resp := c.call(t, `{"id":1,"verb":"run","params":{"session":"work","window":"old-bash","command":"echo first","timeout":20000}}`)
+	resp := c.call(t, `{"id":1,"verb":"run","params":{"session":"work","window":"old-bash","command":"echo first","timeout":3600000}}`)
 	if code := errCode(t, resp); code != ErrVerbNoShellIntegration {
 		t.Fatalf("run in a prompt-only pane: code %q, want %q (%v)", code, ErrVerbNoShellIntegration, resp)
-	}
-	if took := time.Since(start); took > 10*time.Second {
-		t.Fatalf("run took %v to notice the command was never marked, want well under its timeout", took)
 	}
 
 	w := waitForWindowField(t, c, "old-bash", "prompt_marks_only", true)

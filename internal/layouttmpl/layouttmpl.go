@@ -12,13 +12,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/Gaurav-Gosain/tuios/internal/confdirs"
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 	"github.com/Gaurav-Gosain/tuios/internal/jsonx"
-	"github.com/adrg/xdg"
 )
 
 // Version is the schema this package writes. Version 2 has no tree and no
@@ -86,21 +87,26 @@ type Window struct {
 	Floating  bool `json:"floating,omitempty"`
 }
 
-// Dir is the folder the templates are kept in.
-func Dir() string {
-	return filepath.Join(xdg.ConfigHome, "tuios", "layouts")
-}
+// Dir is the folder templates are saved to.
+func Dir() string { return confdirs.Write("layouts") }
 
-// Path is the file template name is kept in.
-func Path(name string) string {
+// Dirs are the folders templates are read from, lowest precedence first: the
+// system and Nix configuration folders, then Dir. A template in a later
+// folder replaces one with the same name.
+func Dirs() []string { return confdirs.Read("layouts") }
+
+func fileName(name string) string {
 	safe := strings.ReplaceAll(name, string(os.PathSeparator), "_")
 	safe = strings.ReplaceAll(safe, " ", "_")
 	safe = strings.ReplaceAll(safe, "..", "_")
 	if safe == "" {
 		safe = "unnamed"
 	}
-	return filepath.Join(Dir(), safe+".json")
+	return safe + ".json"
 }
+
+// Path is the file template name is saved to.
+func Path(name string) string { return filepath.Join(Dir(), fileName(name)) }
 
 // Save writes t to its file, making the folder when there is none.
 func Save(t Template) error {
@@ -114,38 +120,51 @@ func Save(t Template) error {
 	return os.WriteFile(Path(t.Name), data, 0o600)
 }
 
-// List reads every template in the folder, by name. A file that does not
+// List reads every template in the folders, by name. A later folder's
+// template replaces an earlier one with the same name. A file that does not
 // parse is left out.
 func List() ([]Template, error) {
-	entries, err := os.ReadDir(Dir())
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var out []Template
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(Dir(), e.Name())) // #nosec G304 -- a file in the layouts folder
+	byName := map[string]Template{}
+	for _, dir := range Dirs() {
+		entries, err := os.ReadDir(dir)
 		if err != nil {
-			continue
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, err
 		}
-		var t Template
-		if jsonx.Unmarshal(data, &t) != nil {
-			continue
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(dir, e.Name())) // #nosec G304 -- a file in a layouts folder
+			if err != nil {
+				continue
+			}
+			var t Template
+			if jsonx.Unmarshal(data, &t) != nil {
+				continue
+			}
+			byName[t.Name] = t
 		}
+	}
+	out := make([]Template, 0, len(byName))
+	for _, t := range byName {
 		out = append(out, t)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 
-// Load reads the template called name.
+// Load reads the template called name from the last folder that has it.
 func Load(name string) (Template, error) {
-	data, err := os.ReadFile(Path(name)) // #nosec G304 -- a file in the layouts folder
+	var data []byte
+	err := os.ErrNotExist
+	for _, dir := range slices.Backward(Dirs()) {
+		if data, err = os.ReadFile(filepath.Join(dir, fileName(name))); err == nil { // #nosec G304 -- a file in a layouts folder
+			break
+		}
+	}
 	if err != nil {
 		return Template{}, err
 	}

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -21,11 +20,11 @@ import (
 // panel: a move that left the frame as it was would be a walk the person
 // cannot see.
 //
-// Both folders are timed in the same run, in short turns one after the other,
-// and each keeps its fastest turn. A stall on a shared runner only adds time,
-// so it slows a turn of one folder but not the fastest turn of both. A frame
-// that walks every row costs about ten times as much in the full folder, and
-// its fastest turn is still over the bound.
+// A move and its frame are counted in allocations, which no machine load
+// changes: each drawn row builds its row, so a frame that draws only the rows
+// on screen allocates the same in the full folder as in a small one, and a
+// frame that walks every row allocates for each of the 2000. Allocation counts
+// change under -race, so that part skips there.
 func TestQuickLookFolderFrameBudget(t *testing.T) {
 	ascii, nerd, panels := chromekit.UseASCII(), overlay.UseNerdFonts(), chromekit.FramePanels()
 	shipped := config.Global
@@ -68,36 +67,33 @@ func TestQuickLookFolderFrameBudget(t *testing.T) {
 		t.Errorf("the panel does not show the selected row file00001.go")
 	}
 
-	const small, turns = 200, 8
-	sm, _ := open(small)
-	moves := (len(entries) - 2) / turns
-	bounced := 0
-	turn := func(m *OS, down func() bool) time.Duration {
-		start := time.Now()
-		for range moves {
-			m.QuickLookLine(down())
-			_ = render(m)
+	const small = 200
+	t.Run("a move costs the same in the full folder", func(t *testing.T) {
+		skipAllocCountsUnderRace(t)
+		move := func(m *OS) float64 {
+			down := true
+			return testing.AllocsPerRun(50, func() {
+				if m.quickLook.dirSel == len(m.quickLook.res.folder.Entries)-1 || m.quickLook.dirSel == 0 && !down {
+					down = !down
+				}
+				m.QuickLookLine(down)
+				_ = render(m)
+			})
 		}
-		return time.Since(start) / time.Duration(moves)
-	}
-	bounce := func() bool {
-		bounced++
-		return (bounced-1)/(small-1)%2 == 0
-	}
-	walk := func() bool { return true }
-	base, per := time.Duration(1<<62), time.Duration(1<<62)
-	for range turns {
-		base = min(base, turn(sm, bounce))
-		per = min(per, turn(m, walk))
-	}
+		sm, _ := open(small)
+		full, _ := open(fileViewMaxEntries)
+		base, per := move(sm), move(full)
+		t.Logf("one move and one frame: %.0f allocations in a folder of %d rows, %.0f in one of %d", per, fileViewMaxEntries, base, small)
+		if per > base+8 {
+			t.Errorf("one move and one frame made %.0f allocations in a folder of %d rows and %.0f in one of %d, want no more than 8 over the small folder",
+				per, fileViewMaxEntries, base, small)
+		}
+	})
+
 	for m.quickLook.dirSel < len(entries)-1 {
 		m.QuickLookLine(true)
 	}
 	if !strings.Contains(ansi.Strip(render(m)), entries[len(entries)-1].Name) {
 		t.Errorf("the panel does not show the last row after the walk")
-	}
-	t.Logf("one move and one frame, fastest of %d turns of %d moves: %v in a folder of %d rows, %v in one of %d", turns, moves, per, len(entries), base, small)
-	if per > 3*base {
-		t.Errorf("one move and one frame took %v in a folder of %d rows and %v in one of %d, want at most 3 times as long", per, len(entries), base, small)
 	}
 }

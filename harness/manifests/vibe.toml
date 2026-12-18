@@ -1,4 +1,4 @@
-schema_version = 1
+schema_version = 2
 id             = "vibe"
 display_name   = "Mistral Vibe"
 aliases        = ["mistral-vibe", "vibe-cli", "vibe-rs"]
@@ -31,7 +31,7 @@ add_dir_flag      = "--add-dir"
 
 # Source: `vibe --help`: `--resume SESSION_ID`.
 [resume]
-argv         = ["vibe", "--resume", "{session_id}"]
+args         = ["--resume", "{session_id}"]
 keep_options = ["--model", "--agent", "--workdir", "--add-dir"]
 keep_flags   = ["--auto-approve", "--yolo", "--smart-approve", "--trust"]
 keep_risky   = ["--auto-approve", "--yolo", "--agent=auto-approve"]

@@ -35,6 +35,9 @@ func conhost() string {
 func definition(s Spec, account string) string {
 	var args strings.Builder
 	args.WriteString(`--headless "` + s.Binary + `" daemon --service`)
+	for _, a := range s.Args {
+		args.WriteString(` "` + strings.ReplaceAll(a, `"`, `\"`) + `"`)
+	}
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-16"?>
 <!-- The TUIOS daemon. tuios daemon install-service wrote this file. -->
 <!-- %[5]s%[6]s -->
@@ -186,3 +189,13 @@ func Get(name string) Status {
 func UsesLinger() bool { return false }
 
 func unescapeMarker(s string) string { return html.UnescapeString(s) }
+
+func expandMarker(s string) string { return s }
+
+func unitText(s Spec) (string, error) {
+	a, err := account()
+	if err != nil {
+		return "", err
+	}
+	return definition(s, a), nil
+}

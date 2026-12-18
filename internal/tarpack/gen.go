@@ -5,10 +5,9 @@
 //
 //	go run ../tarpack/gen.go OUT.tar.gz PATH...
 //
-// A path may be a pattern such as *.json. A path that is a folder adds every
-// file under it. Each file is stored under
-// its path relative to the current folder, with forward slashes. The archive
-// is deterministic: names in order, no times, no owners, so the same files give
+// The paths are read as tarpack.Collect reads them: a pattern, a folder, or
+// NAME=PATH to store a folder from elsewhere under NAME. The archive is
+// deterministic: names in order, no times, no owners, so the same files give
 // the same bytes on the same Go version.
 package main
 
@@ -16,41 +15,20 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
-	"io/fs"
 	"log"
 	"os"
-	"path/filepath"
-	"slices"
+
+	"github.com/Gaurav-Gosain/tuios/internal/tarpack"
 )
 
 func main() {
 	if len(os.Args) < 3 {
 		log.Fatal("usage: gen.go OUT.tar.gz PATH...")
 	}
-	var paths []string
-	var roots []string
-	for _, arg := range os.Args[2:] {
-		matches, err := filepath.Glob(arg)
-		if err != nil || len(matches) == 0 {
-			matches = []string{arg}
-		}
-		roots = append(roots, matches...)
+	files, err := tarpack.Collect(os.Args[2:])
+	if err != nil {
+		log.Fatal(err)
 	}
-	for _, root := range roots {
-		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if !d.IsDir() {
-				paths = append(paths, filepath.ToSlash(p))
-			}
-			return nil
-		})
-		if err != nil {
-			log.Fatal(err)
-		}
-	}
-	slices.Sort(paths)
 
 	var buf bytes.Buffer
 	zw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
@@ -58,14 +36,14 @@ func main() {
 		log.Fatal(err)
 	}
 	tw := tar.NewWriter(zw)
-	for _, p := range paths {
-		data, err := os.ReadFile(p)
+	for _, f := range files {
+		data, err := os.ReadFile(f.Path)
 		if err != nil {
 			log.Fatal(err)
 		}
 		hdr := &tar.Header{
 			Typeflag: tar.TypeReg,
-			Name:     p,
+			Name:     f.Name,
 			Mode:     0o644,
 			Size:     int64(len(data)),
 			Format:   tar.FormatUSTAR,

@@ -4,45 +4,47 @@ package dockengine
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
-
-	"github.com/Gaurav-Gosain/tuios/internal/config"
 )
 
-const dockTimeoutSlack = 4 * time.Second
+const testDockTimeout = 50 * time.Millisecond
 
-func awaitDockUpdate(t *testing.T, e *Engine, wait time.Duration, why string) Update {
+func awaitDockUpdate(t *testing.T, e *Engine) Update {
 	t.Helper()
 	select {
 	case u := <-e.Updates():
 		return u
-	case <-time.After(wait):
-		t.Fatal(why)
+	case <-time.After(30 * time.Second):
+		t.Fatal("no update came by the test's guard: the engine never ended the run")
 		return Update{}
 	}
 }
 
 // TestDockComponentTimeoutKillsAForkedChild is issue 141. Each command here
 // leaves a child holding the stdout pipe after the shell is killed, so a read
-// that waits for EOF waits for the child, and the deadline does nothing.
+// that waits for EOF waits for the child, and the deadline does nothing. The
+// children sleep for a day, so only the engine's timeout, the group kill and
+// the wait grace can produce the update.
 //
 // The escaped case is the child the group kill cannot reach: setsid moves it
 // into a session of its own, so the signal misses it and it goes on holding
-// the pipe. The wait grace is what ends the read there.
+// the pipe. The wait grace is what ends the read there, and the test kills
+// that child itself from its pid file.
 func TestDockComponentTimeoutKillsAForkedChild(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits out the component timeout")
-	}
 	cases := []struct{ name, command, needs string }{
-		{"trailing_command", "sleep 30; true", ""},
-		{"background_job", "sleep 30 & wait", ""},
-		{"subshell", "(sleep 30)", ""},
-		{"pipeline", "sleep 30 | cat", ""},
-		{"escaped_child", "setsid sleep 20 & wait", "setsid"},
+		{"trailing_command", "sleep 86400; true", ""},
+		{"background_job", "sleep 86400 & wait", ""},
+		{"subshell", "(sleep 86400)", ""},
+		{"pipeline", "sleep 86400 | cat", ""},
+		{"escaped_child", "setsid sleep 86400 & echo $! >%s; wait", "setsid"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -51,20 +53,28 @@ func TestDockComponentTimeoutKillsAForkedChild(t *testing.T) {
 					t.Skipf("this machine has no %s", tc.needs)
 				}
 			}
+			command := tc.command
+			if strings.Contains(command, "%s") {
+				pidFile := filepath.Join(t.TempDir(), "pid")
+				command = fmt.Sprintf(command, pidFile)
+				t.Cleanup(func() {
+					if b, err := os.ReadFile(pidFile); err == nil {
+						if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+							_ = syscall.Kill(pid, syscall.SIGKILL)
+						}
+					}
+				})
+			}
 			engine := New([]*Component{{
-				Name: "custom/hang", Command: tc.command, MaxWidth: 24,
+				Name: "custom/hang", Command: command, MaxWidth: 24,
 			}}, nil)
+			engine.timeout = testDockTimeout
 			t.Cleanup(engine.Stop)
-			start := time.Now()
 			engine.Start()
 
-			u := awaitDockUpdate(t, engine, config.DockCustomTimeout+dockTimeoutSlack,
-				"a hung component was never killed: its forked child still holds the stdout pipe")
-			if u.Err == "" {
-				t.Fatalf("a hung component reported success: %+v", u)
-			}
-			if elapsed := time.Since(start); elapsed > config.DockCustomTimeout+dockTimeoutSlack {
-				t.Fatalf("the timeout took %s, want about %s", elapsed, config.DockCustomTimeout)
+			u := awaitDockUpdate(t, engine)
+			if u.Err != fmt.Sprintf("timed out after %s", testDockTimeout) {
+				t.Fatalf("a hung component's update is %+v, want the timeout", u)
 			}
 			engine.ApplyUpdate(u)
 			if got := engine.Text("custom/hang"); got != "" {
@@ -78,31 +88,34 @@ func TestDockComponentTimeoutKillsAForkedChild(t *testing.T) {
 // kill the tree, not just unblock the read. A component that times out every
 // interval and leaves one process behind each time is a leak that grows.
 //
-// The orphan writes a file five seconds in, two seconds after the deadline. The
-// file must never appear.
+// The orphan sleeps for a day holding the write end of a FIFO the test reads.
+// The read ends only when every writer is gone, so it returns exactly when the
+// orphan dies; an orphan the deadline did not kill hangs it until the test
+// binary's -timeout.
 func TestDockComponentTimeoutLeavesNoOrphan(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits out the component timeout")
+	fifo := filepath.Join(t.TempDir(), "orphan")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatalf("mkfifo: %v", err)
 	}
-	marker := filepath.Join(t.TempDir(), "orphan-ran")
-	command := fmt.Sprintf("sh -c 'sleep 5; touch %s' & wait", marker)
+	command := fmt.Sprintf("sh -c 'exec sleep 86400' 3>%s & wait", fifo)
 
 	engine := New([]*Component{{
 		Name: "custom/hang", Command: command, MaxWidth: 24,
 	}}, nil)
+	engine.timeout = testDockTimeout
 	t.Cleanup(engine.Stop)
 	engine.Start()
 
-	u := awaitDockUpdate(t, engine, config.DockCustomTimeout+dockTimeoutSlack,
-		"a hung component was never killed")
-	if u.Err == "" {
+	orphan, err := os.Open(fifo)
+	if err != nil {
+		t.Fatalf("open %s: %v", fifo, err)
+	}
+	defer orphan.Close()
+
+	if u := awaitDockUpdate(t, engine); u.Err == "" {
 		t.Fatalf("a hung component reported success: %+v", u)
 	}
-
-	time.Sleep(4 * time.Second)
-	if _, err := os.Stat(marker); err == nil {
-		t.Fatalf("the orphaned child outlived the timeout and wrote %s", marker)
-	} else if !os.IsNotExist(err) {
-		t.Fatalf("could not check for the orphan's marker: %v", err)
+	if b, err := io.ReadAll(orphan); err != nil || len(b) != 0 {
+		t.Fatalf("the orphan's FIFO read %q, %v, want a clean end once it died", b, err)
 	}
 }

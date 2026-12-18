@@ -6,11 +6,13 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/Gaurav-Gosain/tuios/internal/childproc"
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
+	"github.com/Gaurav-Gosain/tuios/internal/sockpath"
 )
 
 func unitFile(name string) string { return name + ".service" }
@@ -35,8 +37,31 @@ func unitDirs() []string {
 	return dirs
 }
 
-func findUnit(name string) string {
-	for _, dir := range unitDirs() {
+func searchDirs() []string {
+	dirs := unitDirs()
+	add := func(d string) {
+		if d != "" && filepath.IsAbs(d) && !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	for d := range strings.SplitSeq(os.Getenv("XDG_CONFIG_DIRS"), ":") {
+		add(filepath.Join(d, "systemd", "user"))
+	}
+	add("/etc/systemd/user")
+	if rt := sockpath.RuntimeDir(); rt != "" {
+		add(filepath.Join(rt, "systemd", "user"))
+	}
+	add("/run/systemd/user")
+	for d := range strings.SplitSeq(os.Getenv("XDG_DATA_DIRS"), ":") {
+		add(filepath.Join(d, "systemd", "user"))
+	}
+	add("/usr/local/lib/systemd/user")
+	add("/usr/lib/systemd/user")
+	return dirs
+}
+
+func findIn(dirs []string, name string) string {
+	for _, dir := range dirs {
 		p := filepath.Join(dir, unitFile(name))
 		if _, err := os.Stat(p); err == nil {
 			return p
@@ -45,10 +70,52 @@ func findUnit(name string) string {
 	return ""
 }
 
+func findUnit(name string) string { return findIn(searchDirs(), name) }
+
+func ownUnit(path string) bool { return slices.Contains(unitDirs(), filepath.Dir(path)) }
+
 func enabled(path string) bool {
-	_, err := os.Lstat(filepath.Join(filepath.Dir(path), "default.target.wants", filepath.Base(path)))
-	return err == nil
+	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "default.target.wants", filepath.Base(path))); err == nil {
+		return true
+	}
+	if ownUnit(path) {
+		return false
+	}
+	out, _ := systemctl("is-enabled", filepath.Base(path))
+	switch out {
+	case "enabled", "enabled-runtime", "linked", "linked-runtime", "alias", "static":
+		return true
+	}
+	return false
 }
+
+func expandMarker(s string) string {
+	if !strings.Contains(s, "%") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '%' || i+1 == len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+		i++
+		switch s[i] {
+		case 't':
+			b.WriteString(sockpath.RuntimeDir())
+		case 'h':
+			b.WriteString(passwdHome())
+		case '%':
+			b.WriteByte('%')
+		default:
+			b.WriteByte('%')
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+func unitText(s Spec) (string, error) { return unit(s), nil }
 
 func managerRuntimeDir() string {
 	dir := filepath.Join("/run/user", strconv.Itoa(os.Getuid()))
@@ -110,7 +177,7 @@ func systemdQuote(s string) string {
 }
 
 func unit(s Spec) string {
-	argv := LoginCommand(s.Shell, s.Binary)
+	argv := LoginCommand(s.Shell, s.Binary, s.Args...)
 	quoted := make([]string, len(argv))
 	for i, a := range argv {
 		quoted[i] = systemdQuote(a)
@@ -219,7 +286,7 @@ func Install(s Spec, start bool) error {
 // Uninstall disables the unit and removes its file. It does not stop the
 // daemon: that would end the programs in its panes.
 func Uninstall(name string) error {
-	path := findUnit(name)
+	path := findIn(unitDirs(), name)
 	if path == "" {
 		return nil
 	}

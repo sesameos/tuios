@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/Gaurav-Gosain/tuios/internal/pathroot"
 )
 
 // NewestInstalled is the tuios binary a restart should run, and the version
@@ -26,7 +28,25 @@ import (
 //
 // When both are there and are different files, the one whose --version is
 // newer wins. When the two cannot be compared, the started-from path wins.
-func NewestInstalled() (path, version string, err error) {
+//
+// declared is [daemon] binary, which a declarative install (a Nix module)
+// sets to the binary it manages. When it is an absolute path to a regular
+// file, it is the answer and neither place is searched: two store builds of
+// one version cannot be told apart by --version.
+func NewestInstalled(declared string) (path, version string, err error) {
+	if declared != "" {
+		if !filepath.IsAbs(declared) {
+			return "", "", errors.New("[daemon] binary " + declared + " is not an absolute path")
+		}
+		fi, statErr := os.Stat(declared)
+		if statErr != nil {
+			return "", "", statErr
+		}
+		if !fi.Mode().IsRegular() {
+			return "", "", errors.New("[daemon] binary " + declared + " is not a file")
+		}
+		return declared, BinaryVersion(declared), nil
+	}
 	var paths []string
 	if exe, exeErr := os.Executable(); exeErr == nil {
 		exe = strings.TrimSuffix(exe, " (deleted)")
@@ -39,7 +59,7 @@ func NewestInstalled() (path, version string, err error) {
 		if abs, absErr := filepath.Abs(p); absErr == nil {
 			p = abs
 		}
-		if len(paths) == 0 || !sameFile(paths[0], p) {
+		if len(paths) == 0 || !pathroot.SameFile(paths[0], p) {
 			paths = append(paths, p)
 		}
 	}
@@ -57,12 +77,6 @@ func NewestInstalled() (path, version string, err error) {
 		}
 	}
 	return path, version, nil
-}
-
-func sameFile(a, b string) bool {
-	fa, errA := os.Stat(a)
-	fb, errB := os.Stat(b)
-	return errA == nil && errB == nil && os.SameFile(fa, fb)
 }
 
 // BinaryVersion is the version a tuios binary reports with --version, or ""

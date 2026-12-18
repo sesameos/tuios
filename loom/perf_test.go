@@ -70,31 +70,12 @@ func BenchmarkStoreApply(b *testing.B) {
 	}
 }
 
-// TestRenderBudget holds a full render of a 200-row table at 200x55 to a
-// time budget, and a patch to one binding (a stat above the table) to a
-// smaller one. The work counters hold the same claim without the clock:
-// the patch evaluates the two boxes that read the path and writes only the
-// stats row, never the table.
+// TestRenderBudget holds a patch to one binding (a stat above a 200-row
+// table) to the work it must do, counted rather than timed: it evaluates the
+// two boxes that read the path and writes only the stats row, never the
+// table. BenchmarkRenderTable200, BenchmarkPatchOneBinding and
+// BenchmarkStoreApply measure the time.
 func TestRenderBudget(t *testing.T) {
-	if testing.Short() {
-		t.Skip("timed")
-	}
-	full := testing.Benchmark(BenchmarkRenderTable200)
-	patch := testing.Benchmark(BenchmarkPatchOneBinding)
-	t.Logf("full render, 200 rows at 200x55: %d µs/op, %d B/op, %d allocs/op", full.NsPerOp()/1000, full.AllocedBytesPerOp(), full.AllocsPerOp())
-	t.Logf("redraw after a one-binding patch: %d µs/op, %d B/op, %d allocs/op", patch.NsPerOp()/1000, patch.AllocedBytesPerOp(), patch.AllocsPerOp())
-	apply := testing.Benchmark(BenchmarkStoreApply)
-	t.Logf("the patch in tml.Store.Apply:     %d µs/op, %d B/op (not loom's; it copies the 200-row state)", apply.NsPerOp()/1000, apply.AllocedBytesPerOp())
-	const fullBudget, patchBudget = 4_000_000, 100_000
-	if !raceEnabled {
-		if ns := full.NsPerOp(); ns > fullBudget {
-			t.Errorf("a full render took %d µs, the budget is %d µs", ns/1000, fullBudget/1000)
-		}
-		if ns := patch.NsPerOp(); ns > patchBudget {
-			t.Errorf("a one-binding patch took %d µs, the budget is %d µs", ns/1000, patchBudget/1000)
-		}
-	}
-
 	s := mustSurface(t, bigTable())
 	s.Render(200, 55)
 	whole := s.stats
@@ -111,9 +92,10 @@ func TestRenderBudget(t *testing.T) {
 	}
 }
 
-// TestDeepRowChainBudget holds a chain of nested rows, as deep as tml.Check accepts, under 400 bytes
-// and within tml's depth limit, to a render budget. Without the measure
-// cache each row measured its child twice, so the chain cost 2^depth measures.
+// TestDeepRowChainBudget holds a chain of nested rows, as deep as tml.Check
+// accepts, under 400 bytes and within tml's depth limit, to a budget of
+// measures. Without the measure cache each row measured its child twice, so
+// the chain cost 2^depth measures.
 func TestDeepRowChainBudget(t *testing.T) {
 	var s *Surface
 	depth := 0
@@ -127,15 +109,10 @@ func TestDeepRowChainBudget(t *testing.T) {
 	if depth < 25 {
 		t.Fatalf("tml accepts a row chain only %d deep", depth)
 	}
-	start := time.Now()
 	s.Render(120, 40)
-	took := time.Since(start)
-	t.Logf("a %d-deep row chain: %d measures, %v", depth, s.stats.measures, took)
+	t.Logf("a %d-deep row chain: %d measures", depth, s.stats.measures)
 	if s.stats.measures > 200 {
 		t.Errorf("the chain took %d measures, want at most 200", s.stats.measures)
-	}
-	if !testing.Short() && took > 50*time.Millisecond {
-		t.Errorf("the chain took %v, the budget is 50 ms", took)
 	}
 }
 

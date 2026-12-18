@@ -437,24 +437,28 @@ func (s slowSigner) Sign(r io.Reader, data []byte) (*ssh.Signature, error) {
 
 // An ssh-agent confirm prompt or a hardware key touch delays the signature.
 // A short delay must work; a prompt nobody answers must end in an error on
-// both sides, not a hang.
+// both sides, not a hang. Which side ended it is read from the error, not
+// the clock: the server's AuthTimeout closes the connection with CodeTimeout,
+// which the client reports as the server's close; a client left to its own
+// context would report ErrSignTimeout instead.
 func TestE2ESlowKeyPromptEndsCleanly(t *testing.T) {
 	alice := newSigner(t)
-	cfg := &ServerConfig{Authorizer: authorizedFile(t, keyLine(alice, "alice")), TokenKey: NewTokenKey(), AuthTimeout: time.Second}
-	r := newRig(t, cfg, false)
-	if _, err := Handshake(ctx10(t), r.dial(t, true), &ClientConfig{Signers: []ssh.Signer{slowSigner{alice, 300 * time.Millisecond}}}); err != nil {
+	keys := authorizedFile(t, keyLine(alice, "alice"))
+	patient := newRig(t, &ServerConfig{Authorizer: keys, TokenKey: NewTokenKey()}, false)
+	if _, err := Handshake(ctx10(t), patient.dial(t, true), &ClientConfig{Signers: []ssh.Signer{slowSigner{alice, 300 * time.Millisecond}}}); err != nil {
 		t.Fatalf("a prompt answered in 300 ms failed: %v", err)
 	}
-	if res := r.next(t); res.err != nil {
+	if res := patient.next(t); res.err != nil {
 		t.Fatal(res.err)
 	}
-	start := time.Now()
+	r := newRig(t, &ServerConfig{Authorizer: keys, TokenKey: NewTokenKey(), AuthTimeout: time.Second}, false)
 	_, err := Handshake(ctx10(t), r.dial(t, true), &ClientConfig{Signers: []ssh.Signer{slowSigner{alice, 30 * time.Second}}})
 	if err == nil {
 		t.Fatal("a prompt nobody answered got in")
 	}
-	if took := time.Since(start); took > 5*time.Second {
-		t.Fatalf("the client waited %v for a prompt nobody answered", took)
+	var ce *transport.CloseError
+	if !errors.As(err, &ce) || !ce.Remote || ce.Code != CodeTimeout {
+		t.Fatalf("the client ended with %v, want the server's close with CodeTimeout (%d): the server's AuthTimeout did not end the wait", err, CodeTimeout)
 	}
 	if res := r.next(t); res.err == nil {
 		t.Fatal("the server accepted a session with no proof")
