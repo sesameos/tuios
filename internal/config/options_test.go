@@ -58,6 +58,10 @@ var optionWalkSkips = map[string]string{
 	"agents.silent_after":              "file-plane config the daemon reads from the file, like [hosts]",
 	"agents.host_program_status":       "file-plane config a client reads from the file when it starts, like [hosts]",
 	"profile":                          "a set of defaults the parse applies; the welcome screen and the palette write it to the file",
+	"agents.integrations":              "a map of harness name to the absolute paths a declarative install placed its files at, which no single settable path can spell, like [hosts]",
+	"daemon.binary":                    "the program restart-server and daemon upgrade run, which set-option, a verb any pane can call, must not be able to change",
+	"shell.integration_dir":            "scripts every new shell reads, which set-option, a verb any pane can call, must not be able to point elsewhere",
+	"rex.lua":                          "a Lua file Rex runs, which set-option, a verb any pane can call, must not be able to name",
 }
 
 var optionWalkInsideSkips = map[string]string{

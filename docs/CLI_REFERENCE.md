@@ -1678,7 +1678,7 @@ tuios daemon-app uninstall [--path PATH]
 **Flags of `install`:**
 - `--login`: Also write a LaunchAgent that opens the app at login
 - `--force`: Replace an app that is already there. This removes its Local Network permission
-- `--binary <path>`: The tuios that the app starts. The default is the tuios on `PATH`
+- `--binary <path>`: The tuios that the app starts. The default is `[daemon] binary`, else the tuios on `PATH` when it is this tuios
 - `--path <path>`: Where to write the app. The default is `~/Applications/TUIOS Daemon.app`
 
 When the app is installed, each new daemon starts through it. Set
@@ -1700,7 +1700,7 @@ tuios daemon uninstall-service
 
 **Flags of `install-service`:**
 - `--dry-run`: Show the service file and change nothing
-- `--binary <path>`: The tuios the service runs. The default is the tuios on `PATH`
+- `--binary <path>`: The tuios the service runs. The default is `[daemon] binary`, else the tuios on `PATH` when it is this tuios. A default that is a Nix store or Homebrew Cellar path gets a warning, because an upgrade moves it
 
 A daemon that runs now continues. It moves under the service when it starts
 again, for example after `tuios restart-server`. `uninstall-service` removes
@@ -1710,6 +1710,30 @@ daemon directly.
 
 `service-status` shows the service, its state, the tuios it runs, linger on
 Linux, and whether the daemon that runs now is the service's.
+
+### `tuios daemon service-unit`
+
+Print the service file `tuios daemon install-service` writes, from flags
+alone. It asks no service manager, reads no file and writes none, so a package
+build or a configuration module (a Nix module, a provisioning tool) generates
+the same unit `install-service` would.
+
+**Usage:**
+```bash
+tuios daemon service-unit --binary PATH [--shell PATH] [--socket PATH] [--env NAME=VALUE]... [--arg ARG]...
+```
+
+**Flags:**
+- `--binary <path>`: The absolute path of the tuios the service runs (required)
+- `--shell <path>`: The login shell the daemon starts through. The default is `/bin/sh`
+- `--socket <path>`: The socket the daemon serves, named in the unit. On Linux it may use systemd's `%t` (the runtime folder) and `%h` (the home folder). The default is `%t/tuios/tuios.sock`, or the socket of the server `--server` names
+- `--env <NAME=VALUE>`: A variable the unit sets for the daemon. Repeatable
+- `--arg <arg>`: An argument for `tuios daemon`, after `--service`. Repeatable
+
+A client that finds the unit in systemd's user unit path, in the folders a
+NixOS or Home Manager configuration installs to as well as the folder
+`install-service` writes, starts the daemon through it when its socket is the
+one the unit names.
 
 ### `tuios daemon upgrade`
 
@@ -1721,7 +1745,7 @@ tuios daemon upgrade [flags]
 ```
 
 **Flags:**
-- `--binary <path>`: The tuios binary to run the daemon as (default: the tuios running the command)
+- `--binary <path>`: The tuios binary to run the daemon as (default: `[daemon] binary`, else the tuios running the command)
 - `--json`: Print the outcome as one JSON object
 - `--or-restart`: When the daemon cannot be upgraded live, restart it with the binary instead, which ends running programs. With no daemon running, start one
 
@@ -5595,9 +5619,10 @@ tuios pane it runs in.
 
 | Command | What it does |
 |---------|--------------|
-| `tuios integration install [harness...]` | Write tuios's managed hook entries or plugin into a harness's configuration: claude-code, codex, copilot, cursor-agent, gemini-cli, opencode, kilo, amp, kimi, pi, omp and qwen report state; antigravity, crush, devin, droid, grok, hermes and qoder report the session id only (`--all` for every harness that has run here, `--command` for a tuios not on PATH). `--mcp` also registers `tuios mcp` as an MCP server named tuios with claude-code, codex, gemini-cli and opencode, without the tools that type into panes. `--mcp-write` registers it with `--write`. `--statusline` points Claude Code's status line at `tuios agent-statusline`, which feeds the model, context use and cost to the rail; a status line of your own is never replaced, and `--then CMD` (which implies `--statusline`) chains to it. For claude-code, codex, opencode and pi it also writes a short tuios skill that tells the agent to run `tuios --skill`; a tuios skill you wrote, changed or linked is left alone, and `--no-skill` writes none. See [Agent state](AGENT_STATE.md#harness-integrations) |
+| `tuios integration install [harness...]` | Write tuios's managed hook entries or plugin into a harness's configuration: claude-code, codex, copilot, cursor-agent, gemini-cli, opencode, kilo, amp, kimi, pi, omp and qwen report state; antigravity, crush, devin, droid, grok, hermes and qoder report the session id only (`--all` for every harness that has run here, `--command` for a tuios not on PATH). `--mcp` also registers `tuios mcp` as an MCP server named tuios with claude-code, codex, gemini-cli and opencode, without the tools that type into panes. `--mcp-write` registers it with `--write`. `--statusline` points Claude Code's status line at `tuios agent-statusline`, which feeds the model, context use and cost to the rail; a status line of your own is never replaced, and `--then CMD` (which implies `--statusline`) chains to it. For claude-code, codex, opencode and pi it also writes a short tuios skill that tells the agent to run `tuios --skill`; a tuios skill you wrote, changed or linked is left alone, and `--no-skill` writes none. `--socket` names the tool the hook commands forward events through, so a hook reports without starting tuios: `auto`, `none`, `nc`, `socat` or an absolute path to one of them, as `[agents] hook_socket` takes it, which it wins over (see [The hook socket tool](CONFIGURATION.md#the-hook-socket-tool)). See [Agent state](AGENT_STATE.md#harness-integrations) |
 | `tuios integration uninstall [harness...]` | Remove the hook entries tuios wrote, the MCP server entry it wrote and the Claude Code status line it wrote (putting back the command it chained to), and nothing else. `--all` removes them from every harness |
 | `tuios integration status [harness...]` | Say whether each integration is installed and current, and whether it reports state or the session id, for the four harnesses with an MCP registration whether `tuios mcp` is registered, and for Claude Code whether the status line feed is installed (`--json`, with `reports`, `mcp` and `status_line`) |
+| `tuios integration render harness` | Print, as JSON, what `install` writes for one harness, `rex` or `omarchy`, and change no file: each file with its anchor (`config`, `home`, `rex` or `omarchy-plugin`), path, format (`json`, `file`, `block`, `line`, `yaml` or `jsonc`), whether it is executable, and content. For configuration that is declared rather than edited in place, such as a Nix module; `status` reads the placed entries as current. The choices `install` takes from the machine are flags: `--command` for the program, `--socket` for the tool hook commands forward through (`none`, `nc`, `socat`, or an absolute path to one of them, which the hooks run whatever PATH they get). `--mcp`, `--mcp-write`, `--statusline`, `--then`, `--no-skill` and, for Rex, `--backend` are as for `install`. For Omarchy, `--plugin-dir` names the absolute folder the plugin is built into, which its manifest and menu row name the menu script in; link that folder at `~/.config/omarchy/plugins/tuios.agents`. What `install` runs after writing, such as Rex's config check, is not rendered |
 
 For Rex, `--force` replaces a `tuios.lua` that has changes of your own. The
 old file stays as `tuios.lua.tuios.bak`.
@@ -5608,6 +5633,7 @@ tuios integration install --all
 tuios integration install claude-code --statusline --then '~/.claude/statusline.sh'
 tuios integration status
 tuios integration uninstall codex
+tuios integration render claude-code --command /usr/local/bin/tuios --mcp --statusline
 ```
 
 Each entry that tuios writes runs `tuios agent-hook` and carries a version
@@ -5623,8 +5649,10 @@ mode and sets the Rex Startup command, so each new block is a tuios pane. See
 
 `omarchy` is not a harness either. `tuios integration install omarchy` adds the
 tuios agents widget to the Omarchy bar and a tuios row to the Omarchy menu.
-`--force` replaces a `tuios.agents` plugin that tuios did not write. See
-[OMARCHY.md](OMARCHY.md).
+`--force` replaces a `tuios.agents` plugin that tuios did not write. A plugin
+folder that resolves to a folder tuios cannot write, such as a Nix store path
+a configuration linked there, is declared: `status` judges it and `install`
+and `uninstall` refuse it. See [OMARCHY.md](OMARCHY.md).
 
 ### `tuios doctor`
 
@@ -5643,6 +5671,18 @@ hooks that `integration install --command` wrote.
 ```bash
 tuios doctor agents
 tuios doctor shell -s work --json
+```
+
+### `tuios shell-integration`
+
+The scripts that turn on prompt marks in the bash and zsh shells of new panes.
+
+| Command | What it does |
+|---------|--------------|
+| `tuios shell-integration write DIR` | Write this build's scripts into `DIR`, an absolute path, in the layout tuios reads. Name the folder as `[shell] integration_dir` and tuios reads the scripts from there and writes none under the state folder. A Nix package runs it at build time and names the store path |
+
+```bash
+tuios shell-integration write "$out/share/tuios/shell-integration"
 ```
 
 ### `tuios agent-hook`

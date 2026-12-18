@@ -13,6 +13,33 @@ type ShellConfig struct {
 	// terminal does on macOS, so it reads the login files (.zprofile,
 	// .bash_profile, .profile). Off by default. See shellinteg.Login.
 	Login bool `toml:"login"`
+	// Kind says which shell the pane shell is, for one whose file name does
+	// not: auto (the default) goes by the name, bash or zsh says it.
+	Kind string `toml:"kind"`
+	// IntegrationDir is a folder that already holds this build's shell
+	// integration scripts, as an absolute path such as a Nix store path. tuios
+	// then writes none. Empty writes them under the state folder.
+	IntegrationDir string `toml:"integration_dir"`
+}
+
+// ShellKindAuto and the named kinds are the accepted shell.kind values.
+const (
+	ShellKindAuto = "auto"
+	ShellKindBash = "bash"
+	ShellKindZsh  = "zsh"
+)
+
+// ShellKinds are the accepted shell.kind values.
+var ShellKinds = []string{ShellKindAuto, ShellKindBash, ShellKindZsh}
+
+// ShellKindOf is the kind a shell.kind value names: "" for auto, empty or any
+// value that is not bash or zsh, which validation reports.
+func ShellKindOf(kind string) string {
+	switch kind {
+	case ShellKindBash, ShellKindZsh:
+		return kind
+	}
+	return ""
 }
 
 const (

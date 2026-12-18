@@ -7,10 +7,14 @@ import (
 )
 
 // Resume is how a conversation of this harness is reopened in a new process:
-// the command line that continues the conversation a hook named, with
-// {session_id} where the id goes. Claude Code's is
+// the arguments, after the program Launch.Program names, that continue the
+// conversation a hook named, with {session_id} where the id goes. Claude
+// Code's is
 //
-//	argv = ["claude", "--resume", "{session_id}"]
+//	args = ["--resume", "{session_id}"]
+//
+// A schema 1 manifest wrote the whole command line as argv, with the program
+// first. It still loads: argv[0] becomes the program and the rest Args.
 //
 // It is what brings an agent's conversation back after a daemon restart. The
 // process that held the conversation does not survive the restart, so this
@@ -23,9 +27,12 @@ import (
 // does not fit is refused when the command is built. That is what keeps a
 // reported id from ever being read by a shell as anything but one argument.
 type Resume struct {
-	// Argv is the command line, one token per element. At least one token must
-	// hold {session_id}; it may be a whole token or part of one, as in
-	// "--resume={session_id}".
+	// Args are the arguments after the program, one token per element. At
+	// least one must hold {session_id}; it may be a whole token or part of
+	// one, as in "--resume={session_id}".
+	Args []string `toml:"args"`
+	// Argv is the schema 1 form, the program and then Args. Load moves it into
+	// Launch.Program and Args, so it is empty on a loaded manifest.
 	Argv []string `toml:"argv"`
 	// Source is where the command came from, in words.
 	Source string `toml:"source"`
@@ -104,19 +111,34 @@ func ValidResumeSessionID(id string) bool {
 	return safeResumeToken(id)
 }
 
-func (r *Resume) normalize() error {
+func (r *Resume) normalize(schema int) (program string, err error) {
 	r.Source = strings.TrimSpace(r.Source)
-	if len(r.Argv) == 0 {
-		return nil
+	switch {
+	case schema == 1 && len(r.Args) > 0:
+		return "", errors.New("args is the schema 2 form; a schema 1 manifest writes argv")
+	case schema != 1 && len(r.Argv) > 0:
+		return "", errors.New("argv is the schema 1 form; write [launch] program and [resume] args")
+	case len(r.Argv) > 0:
+		if strings.Contains(r.Argv[0], ResumePlaceholder) {
+			return "", errors.New("argv[0] is the program and cannot hold " + ResumePlaceholder)
+		}
+		program, r.Args, r.Argv = r.Argv[0], r.Argv[1:], nil
 	}
-	if len(r.Argv) > maxResumeTokens {
-		return errorf("argv has %d tokens, limit %d", len(r.Argv), maxResumeTokens)
+	if len(r.Args) == 0 {
+		return program, nil
 	}
-	if strings.Contains(r.Argv[0], ResumePlaceholder) {
-		return errors.New("argv[0] is the program and cannot hold " + ResumePlaceholder)
+	if len(r.Args)+1 > maxResumeTokens {
+		return "", errorf("the command has %d tokens, limit %d", len(r.Args)+1, maxResumeTokens)
 	}
+	if program != "" {
+		return program, r.checkArgs("argv", 1)
+	}
+	return program, r.checkArgs("args", 0)
+}
+
+func (r *Resume) checkArgs(form string, offset int) error {
 	holds := false
-	for i, tok := range r.Argv {
+	for i, tok := range r.Args {
 		if strings.Contains(tok, ResumePlaceholder) {
 			holds = true
 		}
@@ -125,11 +147,11 @@ func (r *Resume) normalize() error {
 			continue
 		}
 		if !safeResumeToken(rest) {
-			return errorf("argv token %d %q: a token may hold only letters, digits, _ . / : = + - and %s, so every shell reads it unquoted", i, tok, ResumePlaceholder)
+			return errorf("%s token %d %q: a token may hold only letters, digits, _ . / : = + - and %s, so every shell reads it unquoted", form, i+offset, tok, ResumePlaceholder)
 		}
 	}
 	if !holds {
-		return errors.New("argv does not hold " + ResumePlaceholder + ", so it would not name the conversation")
+		return errors.New(form + " does not hold " + ResumePlaceholder + ", so it would not name the conversation")
 	}
 	r.KeepSource = strings.TrimSpace(r.KeepSource)
 	if n := len(r.KeepFlags) + len(r.KeepOptions); n > maxKeepNames {
@@ -161,7 +183,7 @@ func (r *Resume) checkKeepName(name string, seen map[string]bool) error {
 		return errorf("kept flag %q is listed twice", name)
 	}
 	seen[name] = true
-	for _, tok := range r.Argv {
+	for _, tok := range r.Args {
 		if flag, _, _ := strings.Cut(tok, "="); flag == name {
 			return errorf("kept flag %q is the resume command's own flag", name)
 		}

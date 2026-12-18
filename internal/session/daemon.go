@@ -496,6 +496,12 @@ type DaemonConfig struct {
 	ShellIntegration string
 	// ShellLogin is [shell] login: new panes start a login shell.
 	ShellLogin bool
+	// ShellKind is [shell] kind: auto, bash or zsh.
+	ShellKind string
+	// ShellIntegrationDir is [shell] integration_dir: a folder that already
+	// holds the shell integration scripts. Empty writes them under the state
+	// folder.
+	ShellIntegrationDir string
 	// HerdrProtocol is [agents] herdr_protocol: which panes are told about
 	// the herdr protocol socket. See Manager.HerdrEnv.
 	HerdrProtocol string
@@ -800,6 +806,7 @@ func NewDaemon(cfg *DaemonConfig) *Daemon {
 	d.manager.SetPreferredShell(cfg.PreferredShell)
 	d.manager.SetShellIntegration(cfg.ShellIntegration)
 	d.manager.SetShellLogin(cfg.ShellLogin)
+	d.manager.SetShellSetup(cfg.ShellKind, cfg.ShellIntegrationDir)
 	d.manager.SetHerdrProtocol(cfg.HerdrProtocol)
 	d.manager.SetAskpass(cfg.Askpass)
 	d.acpVersion.Store(int32(cfg.ACPVersion))

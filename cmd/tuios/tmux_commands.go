@@ -16,6 +16,7 @@ import (
 
 	"github.com/Gaurav-Gosain/tuios/internal/envvars"
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
+	"github.com/Gaurav-Gosain/tuios/internal/selfbin"
 	"github.com/Gaurav-Gosain/tuios/internal/session"
 	"github.com/Gaurav-Gosain/tuios/internal/tmuxcompat"
 )
@@ -31,17 +32,6 @@ func tmuxShimDir() (string, error) {
 func isTmuxName(arg0 string) bool {
 	base := strings.ToLower(filepath.Base(arg0))
 	return base == "tmux" || base == "tmux.exe"
-}
-
-func selfExe() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	if r, err := filepath.EvalSymlinks(exe); err == nil {
-		return r
-	}
-	return exe
 }
 
 func runAsTmux(args []string) int {
@@ -62,7 +52,7 @@ func runAsTmux(args []string) int {
 	if ours {
 		return runTmuxShim(args, dir)
 	}
-	real, err := tmuxcompat.FindRealTmux(os.Getenv("PATH"), dir, selfExe())
+	real, err := tmuxcompat.FindRealTmux(os.Getenv("PATH"), dir, selfbin.Running())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "tmux: this is the tuios tmux shim, and the call is not for it (TMUX does not name it); "+err.Error())
 		return 1
@@ -147,7 +137,7 @@ func runTmuxShim(args []string, dir string) int {
 		Subscribe:   subscribeVerb,
 		TmuxPane:    os.Getenv("TMUX_PANE"),
 		Cwd:         cwd,
-		Exe:         selfExe(),
+		Exe:         selfbin.Running(),
 		Dir:         dir,
 		ServerPID:   pid,
 		HolderEnv:   holderEnv,
@@ -280,11 +270,11 @@ available on Windows.`,
 			if err := tmuxcompat.EnsureDir(dir); err != nil {
 				return err
 			}
-			exe := selfExe()
-			if exe == "" {
-				return errors.New("cannot find the tuios binary to link as tmux. Run tuios tmux-shim by its full path")
+			self, err := selfbin.Stable()
+			if err != nil {
+				return errfmt.Errorf("cannot name the tuios binary to link as tmux: %w. Run tuios tmux-shim by its full path", err)
 			}
-			if err := tmuxcompat.InstallLink(dir, exe); err != nil {
+			if err := tmuxcompat.InstallLink(dir, self.Path); err != nil {
 				return errfmt.Errorf("install the tmux link: %w", err)
 			}
 			if logPath != "" {

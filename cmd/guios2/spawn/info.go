@@ -4,24 +4,10 @@
 package spawn
 
 import (
-	"cmp"
-	"context"
-	"os/exec"
 	"slices"
-	"strings"
-	"time"
-	"unicode"
 
-	"github.com/Gaurav-Gosain/tuios/internal/childproc"
-	"github.com/Gaurav-Gosain/tuios/internal/gitstate"
-	"github.com/Gaurav-Gosain/tuios/internal/harness"
-	"github.com/Gaurav-Gosain/tuios/internal/worktree"
+	"github.com/Gaurav-Gosain/tuios/internal/agentspawn"
 )
-
-// MaxAttempts is the most attempts one start makes.
-const MaxAttempts = 8
-
-var common = []string{"claude-code", "codex", "gemini", "opencode"}
 
 // Agent is a coding agent the dialog offers.
 type Agent struct {
@@ -43,88 +29,19 @@ type Info struct {
 // folder. It runs git, so call it off the main thread.
 func Read(folder string) Info {
 	var info Info
-	if reg, _ := harness.Load(harness.UserDir()); reg != nil {
-		for _, id := range reg.IDs() {
-			c := reg.Lookup(id).Command()
-			_, err := exec.LookPath(c)
-			info.Agents = append(info.Agents, Agent{ID: id, Cmd: c, Installed: err == nil})
-		}
+	for _, a := range agentspawn.ReadAgents() {
+		info.Agents = append(info.Agents, Agent{ID: a.ID, Cmd: a.Cmd, Installed: a.Installed})
 	}
 	SortAgents(info.Agents)
-	st, ok := gitstate.Read(folder)
-	if !ok {
-		return info
-	}
-	info.Repo, info.Root, info.Head = st.Repo, st.Root, st.Branch
-	if st.Detached {
-		info.Head = ""
-	}
-	if d, ok := gitstate.ReadDirty(st.Root); ok {
-		info.Dirty = d.Staged + d.Modified + d.Untracked
-	}
-	info.Origin, _ = worktree.OriginURL(folder)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	out, err := childproc.Git(ctx, st.Root, "for-each-ref", "--sort=-committerdate", "--count=30",
-		"--format=%(refname:short)", "refs/heads").Output()
-	if err == nil {
-		info.Branches = strings.Fields(string(out))
-	}
+	f := agentspawn.ReadFolder(folder)
+	info.Repo, info.Root, info.Head, info.Origin, info.Dirty, info.Branches = f.Repo, f.Root, f.Head, f.Origin, f.Dirty, f.Branches
 	return info
 }
 
-// SortAgents puts the installed agents first, then the common ones.
+// SortAgents orders the agents as every new agent dialog does
+// (agentspawn.CompareAgents): installed first, then the common ones.
 func SortAgents(a []Agent) {
-	rank := func(x Agent) int {
-		switch {
-		case x.Installed:
-			return 0
-		case slices.Contains(common, x.ID):
-			return 1
-		}
-		return 2
-	}
-	order := func(x Agent) int {
-		if i := slices.Index(common, x.ID); i >= 0 {
-			return i
-		}
-		return len(common)
-	}
 	slices.SortStableFunc(a, func(x, y Agent) int {
-		return cmp.Or(cmp.Compare(rank(x), rank(y)), cmp.Compare(order(x), order(y)), cmp.Compare(x.Cmd, y.Cmd))
+		return agentspawn.CompareAgents(agentspawn.Rank{ID: x.ID, Cmd: x.Cmd, Installed: x.Installed}, agentspawn.Rank{ID: y.ID, Cmd: y.Cmd, Installed: y.Installed})
 	})
 }
-
-var stopWords = map[string]bool{
-	"a": true, "an": true, "the": true, "to": true, "of": true, "and": true, "or": true, "for": true,
-	"in": true, "on": true, "at": true, "with": true, "is": true, "are": true, "be": true, "it": true,
-	"this": true, "that": true, "make": true, "please": true, "can": true, "you": true, "we": true, "i": true,
-}
-
-// TaskWords returns the first n words of a task that say what it is.
-func TaskWords(task string, n int) []string {
-	var words []string
-	for _, w := range strings.FieldsFunc(strings.ToLower(task), func(r rune) bool {
-		return r >= unicode.MaxASCII || !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	}) {
-		if stopWords[w] || len(w) > 20 {
-			continue
-		}
-		words = append(words, w)
-		if len(words) == n {
-			break
-		}
-	}
-	return words
-}
-
-// BranchName returns the branch a task suggests, "agent/" and three of its
-// words, "" for a task with none.
-func BranchName(task string) string {
-	if w := TaskWords(task, 3); len(w) > 0 {
-		return "agent/" + strings.Join(w, "-")
-	}
-	return ""
-}
-
-func shellWord(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

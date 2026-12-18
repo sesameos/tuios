@@ -1,7 +1,9 @@
 package vt
 
 import (
+	"cmp"
 	"slices"
+	"sync/atomic"
 
 	uv "github.com/charmbracelet/ultraviolet"
 )
@@ -291,13 +293,20 @@ func frozenTail(line *logicalLine, placed int) uv.Line {
 
 func (p *reflowPlan) row(r int) uv.Line { return p.cells[r*p.width : (r+1)*p.width] }
 
+var reflowLocateProbes atomic.Uint64
+
 func (p *reflowPlan) locate(row, col int) (int, int) {
 	l, at := p.src.offset(row, col)
 	if last := len(p.src.lines) - 1; l > last {
 		l, at = last, p.src.lines[last].cols
 	}
 	a, b := p.lineRow[l], p.lineRow[l+1]
-	i, found := slices.BinarySearch(p.rowOff[a:b], at)
+	probes := 0
+	i, found := slices.BinarySearchFunc(p.rowOff[a:b], at, func(e, t int) int {
+		probes++
+		return cmp.Compare(e, t)
+	})
+	reflowLocateProbes.Add(uint64(probes))
 	if !found {
 		i--
 	}

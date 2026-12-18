@@ -26,6 +26,12 @@ import (
 // agent sheet: SignedInArgs is run on the harness's own program, never on a
 // program the manifest names, and its output is read only for the match.
 type Launch struct {
+	// Program is what starts the harness: a name looked up on PATH, or an
+	// absolute path such as a Nix store path. It is the one place the program
+	// is named: a new agent runs it, and a resume runs it with Resume.Args.
+	// Empty is the first name Detect matches (Manifest.Command). It is held to
+	// the characters every shell reads unquoted, since a resume types it.
+	Program string `toml:"program"`
 	// ModelFlag takes a model name. Models are names to suggest; any other
 	// name that is one plain word is passed too, since a harness learns new
 	// models faster than a manifest does.
@@ -70,8 +76,20 @@ func LaunchValueOK(v string) bool {
 	return !strings.ContainsFunc(v, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
 }
 
+// ValidProgram reports whether p can start a harness in a typed command: a
+// program name or a path, not starting with -, of the characters every shell
+// tuios types into reads unquoted (see Resume).
+func ValidProgram(p string) bool {
+	return p != "" && p[0] != '-' && safeResumeToken(p)
+}
+
 func (l *Launch) normalize() error {
 	l.Source = strings.TrimSpace(l.Source)
+	if l.Program = strings.TrimSpace(l.Program); l.Program != "" {
+		if !ValidProgram(l.Program) {
+			return errorf("program %q: a program name or an absolute path of letters, digits and _ . / : = + -, not starting with -, so every shell reads it unquoted", l.Program)
+		}
+	}
 	for _, f := range []struct{ name, flag string }{{"model_flag", l.ModelFlag}, {"effort_flag", l.EffortFlag}, {"permission_flag", l.PermissionFlag}, {"add_dir_flag", l.AddDirFlag}} {
 		if f.flag != "" && (len(f.flag) < 2 || f.flag[0] != '-' || strings.Contains(f.flag, "=") || !safeResumeToken(f.flag)) {
 			return errorf("%s %q: a flag is - or -- and then letters, digits and _ . / : + -", f.name, f.flag)

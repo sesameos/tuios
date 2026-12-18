@@ -814,10 +814,11 @@ func NewWindowInCell(dir, id, title string, x, y, width, height, z int, exitChan
 		// #nosec G204 - the command is the user's own shell or a program they chose
 		var cmd *exec.Cmd
 		shell, integration, login := "", false, false
+		var setup shellinteg.Options
 		if len(command) > 0 {
 			cmd = exec.Command(command[0], command[1:]...)
 		} else {
-			shell, integration, login = detectShell()
+			shell, integration, login, setup = detectShell()
 			cmd = exec.Command(shell)
 		}
 		cmd.Dir = dir
@@ -830,13 +831,17 @@ func NewWindowInCell(dir, id, title string, x, y, width, height, z int, exitChan
 			guestKittyAnimation(),
 		)
 		if integration {
-			if args, env, ok := shellinteg.Setup(shell, cmd.Env); ok {
+			args, env, ok, err := shellinteg.Setup(shell, cmd.Env, setup)
+			if err != nil {
+				log.Printf("shell integration off for a new pane: %v", err)
+			}
+			if ok {
 				cmd.Args = append(cmd.Args, args...)
 				cmd.Env = env
 			}
 		}
 		if login {
-			shellinteg.Login(cmd)
+			shellinteg.Login(cmd, setup.Kind)
 		}
 		return cmd
 	}, debugLine)

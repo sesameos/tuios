@@ -68,6 +68,8 @@ const (
 	PaneTTY       = "TUIOS_PANE_TTY"
 	Restored      = "TUIOS_RESTORED"
 	Host          = "TUIOS_HOST"
+	Wrapper       = "TUIOS_WRAPPER"
+	Wrapped       = "TUIOS_WRAPPED"
 )
 
 // All lists every variable, sorted by name.
@@ -159,6 +161,8 @@ var All = []Var{
 	{"TUIOS_WEB_PASSWORD", Setting, "The password for tuios-web, in place of a flag, so it does not show in the process list.", "cmd/tuios-web/access.go"},
 	{"TUIOS_WINDOW_ID", Pane, "The id of the pane. The same value as TUIOS_PANE_ID, under the older name.", "internal/guestenv sets it; cmd/tuios and internal/session read it"},
 	{"TUIOS_WINDOW_NAME", Pane, "The name of the pane.", "internal/guestenv sets it"},
+	{"TUIOS_WRAPPED", Setting, "The binary a wrapper program runs, set by that wrapper beside TUIOS_WRAPPER. TUIOS_WRAPPER counts only in the tuios that is this binary.", "internal/selfbin"},
+	{"TUIOS_WRAPPER", Setting, "A wrapper program that runs tuios with its own settings, such as the one the Nix flake's lib.configure builds, names itself here. Service units, links and resume commands then run the wrapper. [daemon] binary wins over it.", "internal/selfbin"},
 	{"TUIOS_WORKTREE_DIR", Setting, "The folder new worktrees go in, in place of the default.", "internal/worktree/path.go"},
 	{"TUIOS_ZSH_ZDOTDIR", Internal, "Carries the user's ZDOTDIR past tuios's zsh shim, which sets it back. If it is absent the user had none.", "internal/shellinteg"},
 	{"TUIOS_AGENT_HARNESS", Hook, "The harness of the agent in the pane, for an agent hook.", "internal/hooks/hooks.go sets it"},

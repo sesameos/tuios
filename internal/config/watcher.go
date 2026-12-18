@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
+	"github.com/adrg/xdg"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -147,6 +148,40 @@ func NewWatcherWithOptions(configPath string, callback ConfigReloadCallback, opt
 
 	go cw.run()
 	return cw, nil
+}
+
+// ExistingConfigPath is the config.toml tuios reads: the first one found in
+// $XDG_CONFIG_HOME and then $XDG_CONFIG_DIRS. ok is false when there is none.
+func ExistingConfigPath() (path string, ok bool) {
+	p, err := xdg.SearchConfigFile("tuios/config.toml")
+	return p, err == nil
+}
+
+// Stamp changes when any file of the config changes: config.toml, a file
+// it includes, a file in config.d, or an include that appears. A cache of
+// what the config says keys on it; the main file's time alone misses an edit
+// to an included or Nix-managed layer.
+func Stamp() string {
+	path, ok := ExistingConfigPath()
+	if !ok {
+		return ""
+	}
+	h := sha256.New()
+	h.Write([]byte(path))
+	lc, err := LoadLayered(path)
+	if err != nil {
+		h.Write([]byte("\x00" + err.Error()))
+		return string(h.Sum(nil))
+	}
+	for _, l := range lc.Layers {
+		sum := sha256.Sum256(l.Data)
+		h.Write([]byte("\x00" + l.Path + "\x00"))
+		h.Write(sum[:])
+	}
+	for _, m := range lc.Missing {
+		h.Write([]byte("\x00?" + m))
+	}
+	return string(h.Sum(nil))
 }
 
 func layerHashes(lc *LayeredConfig) map[string][sha256.Size]byte {

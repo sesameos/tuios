@@ -16,6 +16,11 @@ type RexConfig struct {
 	// host:port, http://host:port or unix:///path. This machine's server and
 	// the hosts in its own host list are listed without it.
 	Servers []string `toml:"servers"`
+	// Lua is the tuios.lua a configuration loads into Rex itself, as an
+	// absolute path such as a Nix store path. integration status judges that
+	// file, and install and uninstall leave Rex's own files alone. Empty means
+	// integration install rex places the file beside Rex's init.lua.
+	Lua string `toml:"lua"`
 }
 
 // ListOn reports whether the daemon lists the Rex servers' sessions.

@@ -6,7 +6,7 @@
 # screen rules were not verified against a live amp turn, because the prompts
 # sit behind a signed-in session; the login prompt below was.
 
-schema_version = 1
+schema_version = 2
 id             = "amp"
 display_name   = "Amp"
 priority       = 50

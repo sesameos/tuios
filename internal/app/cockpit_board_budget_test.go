@@ -2,8 +2,8 @@ package app
 
 import (
 	"cmp"
+	"math/bits"
 	"math/rand/v2"
-	"runtime"
 	"slices"
 	"strconv"
 	"testing"
@@ -18,15 +18,13 @@ import (
 // thousands of rows, and the rows are built again on every task event, every
 // change of the agents or the Inbox and every minute.
 //
-// The budget compares two Done columns timed in the same run: 2000 cards (two
-// sessions of 1000) and 500 cards (two of 250), stage times shuffled with a
-// fixed seed. Each column is sorted 9 times, the two in turn, after a GC, and
-// each keeps its fastest sort, because load only adds time. It is skipped
-// under -race and -short. A sort by keys costs n log n: on an i7-10700 the
-// larger column took 2.6 to 4 times as long in 20 runs, and the ceiling is 10
-// times. A sort by insertion costs n squared: it took 0.84 to 0.92 ms at 500
-// cards and 11.6 to 12.7 ms at 2000, 14 times as long. A fixed ceiling of 10
-// ms failed on a shared runner at 12.4 ms.
+// The budget counts comparisons, which no machine load changes: the sort
+// boardStageItems uses (sortBoardPicks with compareBoardPicks) is run on 500
+// and 2000 picks from the same fixture, stage times shuffled with a fixed
+// seed, and may make at most 2·n·log₂n comparisons. A sort by keys stays
+// under it; a sort by insertion makes about n²/4, a million at 2000 picks,
+// fifty times over. A timed ratio of the two columns failed on loaded
+// runners and a fixed 10 ms ceiling at 12.4 ms on a shared one.
 //
 // The order is worked out here by its own rule: a blocked card first, then a
 // card whose holder needs the person, then the rest; within each, the oldest
@@ -42,46 +40,33 @@ import (
 //     and a card of the last rank older than a blocked card and than one
 //     whose holder needs the person. The fixture is checked for each.
 //   - Rows compared by position: a row is named by its card's session and id.
-//   - A budget so loose the base meets it: insertion takes 14 times as long
-//     at 4 times the cards, over the ceiling of 10.
-//   - A column under the cutoff: the timed column holds 2000 rows, and every
-//     subtest checks the column holds the rows it was given.
+//   - A budget so loose the base meets it: insertion makes about n²/4
+//     comparisons, fifty times the limit at 2000 picks.
+//   - A sort that skips work by leaving picks unsorted: the counted sort's
+//     result is checked to be in order, and the order subtest checks the
+//     rows boardStageItems returns.
 func TestBoardSortsALongColumnByItsKeys(t *testing.T) {
-	t.Run("budget", func(t *testing.T) {
-		if testing.Short() {
-			t.Skip("timing budget")
-		}
-		if raceEnabled {
-			t.Skip("timings are not meaningful under -race")
-		}
-		type column struct {
-			m     *OS
-			list  []sidebarAgentEntry
-			done  int
-			cards int
-			best  time.Duration
-		}
-		open := func(per int) *column {
+	t.Run("comparisons", func(t *testing.T) {
+		for _, per := range []int{250, 1000} {
 			cards := append(boardSortCards("s", per, 91), boardSortCards("s2", per, 92)...)
-			m, done := boardSortOS(t, cards)
-			return &column{m: m, list: m.cockpitList(), done: done, cards: len(cards), best: time.Duration(1<<63 - 1)}
-		}
-		small, large := open(250), open(1000)
-		for range 9 {
-			for _, c := range []*column{small, large} {
-				runtime.GC()
-				start := time.Now()
-				rows := c.m.boardStageItems(c.list)[c.done]
-				c.best = min(c.best, time.Since(start))
-				if len(rows) != c.cards {
-					t.Fatalf("the Done column holds %d rows, want the %d cards given", len(rows), c.cards)
-				}
+			picks := make([]boardPick, len(cards))
+			for i, c := range cards {
+				picks[i] = boardPick{rank: boardSortRank(c), at: c.StageAt, card: i, agent: -1}
 			}
-		}
-		const ceiling = 10
-		t.Logf("fastest of 9 sorts of a Done column: %v at %d cards, %v at %d", large.best, large.cards, small.best, small.cards)
-		if large.best > ceiling*small.best {
-			t.Errorf("sorting a Done column took %v at %d cards and %v at %d, want at most %d times as long for 4 times the cards", large.best, large.cards, small.best, small.cards, ceiling)
+			n := len(picks)
+			compares := 0
+			sortBoardPicks(picks, func(a, b boardPick) int {
+				compares++
+				return compareBoardPicks(a, b)
+			})
+			if !slices.IsSortedFunc(picks, compareBoardPicks) {
+				t.Fatalf("sortBoardPicks left %d picks out of order", n)
+			}
+			limit := 2 * n * bits.Len(uint(n))
+			t.Logf("sorting %d picks made %d comparisons (limit %d)", n, compares, limit)
+			if compares > limit {
+				t.Errorf("sorting %d picks made %d comparisons, want at most 2·n·log₂n = %d", n, compares, limit)
+			}
 		}
 	})
 

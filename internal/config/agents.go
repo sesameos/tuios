@@ -1,9 +1,12 @@
 package config
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 )
 
 // AgentsConfig is the [agents] table.
@@ -50,6 +53,13 @@ type AgentsConfig struct {
 	// after its task: "on" (the default) or "off". Off also tells the agent
 	// not to rename its pane or its session. See NameHintOn.
 	NameHint string `toml:"name_hint,omitempty"`
+	// HookSocket is the tool the hook commands integration install writes
+	// forward events through, so a hook reports without starting tuios:
+	// "auto" (the default) finds nc or socat on PATH, "none" starts
+	// tuios for each event, "nc" or "socat" names the tool, and an absolute
+	// path to one of them pins it. integration status judges the installed
+	// hooks against the same choice. See NormalizeHookSocket.
+	HookSocket string `toml:"hook_socket,omitempty"`
 	// ACPVersion is the ACP version a pane start-agent --protocol acp opens
 	// asks the agent for: 1, the default, or 2. Version 2 is a draft of the
 	// spec, which asks clients not to ask for it by default until it is
@@ -65,6 +75,11 @@ type AgentsConfig struct {
 	// Presets are the [agents.presets.NAME] tables: a named start-agent,
 	// for start-agent --preset NAME. See AgentPreset.
 	Presets map[string]AgentPreset `toml:"presets,omitempty"`
+	// Integrations are the [agents.integrations.NAME] tables, by harness id
+	// or alias: where a harness loads the configuration that carries tuios's
+	// integration when it is not, or not only, where integration install
+	// writes it. See IntegrationSources.
+	Integrations map[string]IntegrationSources `toml:"integrations,omitempty"`
 	// HostProgramStatus says whether and how tuios reports its panes' agent
 	// states to the terminal it runs in, with OSC 7501 (the Program Status
 	// Protocol). Each value but "off" asks the terminal at start and reports
@@ -299,6 +314,47 @@ const (
 // AskpassModes are the values [agents] askpass takes.
 var AskpassModes = []string{AskpassOn, AskpassOff}
 
+// The words of [agents] hook_socket. A value may also be an absolute path to
+// nc or socat.
+const (
+	HookSocketAuto  = "auto"
+	HookSocketNone  = "none"
+	HookSocketNC    = "nc"
+	HookSocketSocat = "socat"
+)
+
+// NormalizeHookSocket reads an [agents] hook_socket value: HookSocketNone,
+// HookSocketNC, HookSocketSocat, an absolute path to nc or socat, or
+// HookSocketAuto for empty and for anything CheckHookSocket refuses.
+func NormalizeHookSocket(v string) string {
+	v = strings.TrimSpace(v)
+	if CheckHookSocket(v) != nil || v == "" {
+		return HookSocketAuto
+	}
+	if !filepath.IsAbs(v) {
+		return strings.ToLower(v)
+	}
+	return v
+}
+
+// CheckHookSocket refuses an [agents] hook_socket value that is not auto,
+// none, nc, socat, or an absolute path whose file name is nc or socat.
+func CheckHookSocket(v string) error {
+	v = strings.TrimSpace(v)
+	if filepath.IsAbs(v) {
+		switch filepath.Base(v) {
+		case HookSocketNC, HookSocketSocat:
+			return nil
+		}
+		return errfmt.Errorf("%q is not a path to nc or socat", v)
+	}
+	switch strings.ToLower(v) {
+	case "", HookSocketAuto, HookSocketNone, HookSocketNC, HookSocketSocat:
+		return nil
+	}
+	return errfmt.Errorf("%q is not auto, none, nc, socat, or an absolute path to nc or socat", v)
+}
+
 // NormalizeNameHint reads an [agents] name_hint value. Empty and anything
 // unrecognised mean the default, "on".
 func NormalizeNameHint(v string) string {
@@ -378,6 +434,34 @@ type ApprovalsConfig struct {
 	// Risk is the [agents.approvals.risk] table: the rules that mark an
 	// approval risky. See RiskConfig.
 	Risk RiskConfig `toml:"risk,omitempty"`
+}
+
+// IntegrationSources is one [agents.integrations.NAME] table: the places a
+// harness loads configuration from that carry tuios's integration, for a
+// configuration that is declared rather than written by integration install,
+// such as one a Nix module or a provisioning tool generates. integration
+// status, doctor agents and the daemon look in each of them as well as in the
+// places install writes, and read an entry found in any as installed. Every
+// path is absolute, such as a Nix store path; a relative path, or one that
+// starts with ~, is ignored, so a declaration never depends on the home
+// folder or the working directory.
+type IntegrationSources struct {
+	// ConfigDir is the harness's configuration directory, in place of the one
+	// its environment names. Install writes there too.
+	ConfigDir string `toml:"config_dir,omitempty"`
+	// Settings are more files the harness reads its hook entries and status
+	// line from, in the shape of the file install edits: a Claude Code
+	// plugin's hooks/hooks.json, or a settings file the harness is pointed at.
+	Settings []string `toml:"settings,omitempty"`
+	// MCP are more files the harness reads its MCP servers from: a Claude
+	// Code plugin's .mcp.json, or the opencode.json OPENCODE_CONFIG names.
+	MCP []string `toml:"mcp,omitempty"`
+	// Skills are more skill directories the harness loads skills from, each
+	// holding a tuios/SKILL.md.
+	Skills []string `toml:"skills,omitempty"`
+	// Plugins are more directories that hold the harness's tuios plugin files,
+	// laid out as install writes them under the configuration directory.
+	Plugins []string `toml:"plugins,omitempty"`
 }
 
 // AgentPreset is one [agents.presets.NAME] table: what start-agent --preset

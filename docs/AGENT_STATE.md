@@ -3956,14 +3956,31 @@ for any of this to apply, which the integrations from `tuios integration
 install` do. Add one to your own manifest:
 
 ```toml
+[launch]
+program = "myagent"    # optional: the first [detect] name otherwise
+
 [resume]
-argv   = ["myagent", "--resume", "{session_id}"]
+args   = ["--resume", "{session_id}"]
 source = "myagent --help"
 ```
 
-Every token has to be letters, digits and `_ . / : = + -`, with
-`{session_id}` somewhere after the program, and a manifest that breaks this
-fails to load by name. The id has to be letters, digits and `_ . / : -`, not
+The command is `[launch] program` followed by `[resume] args`, so the program
+a resume runs is the one a new agent runs. A schema 1 manifest wrote the whole
+command as `[resume] argv`, program first; it still loads that way. Every token
+has to be letters, digits and `_ . / : = + -`, `args` has to hold
+`{session_id}`, and a manifest that breaks this fails to load by name.
+
+To run a harness from a fixed path, such as a Nix store path, without copying
+its manifest, add a drop-in `claude-code.d/10-nix.toml` in a harness folder
+(see [Folders a system or Nix configuration provides](CONFIGURATION.md#folders-a-system-or-nix-configuration-provides)):
+
+```toml
+[launch]
+program = "/nix/store/…-claude-code/bin/claude"
+```
+
+A drop-in holds only `[launch]`, applies after every manifest file, and a
+later folder's wins. Both `tuios start-agent` and a resume then run that path. The id has to be letters, digits and `_ . / : -`, not
 starting with `-`, at most 256 bytes, or it is never typed. That is what keeps
 an id a pane reported from being read by any shell as anything but one
 argument: the command is built from the manifest and the stored id only, and
@@ -3985,6 +4002,17 @@ that already reads that process. It does this on Linux and macOS. On another
 platform a resume has no kept flags. A value that is not one plain shell
 token, such as `opus[1m]`, is left out with its flag. Values have the same
 character set as the id.
+
+A resumed agent also runs the build it was started from. When the first word
+of the agent's command line is an absolute path whose file name is one the
+manifest detects the harness by, such as the store path a Nix wrapper keeps
+with `exec -a`, tuios records it with the kept flags, and the resume command
+starts with that path instead of the manifest's program. The pane's own
+process writes that word, so tuios records nothing else: a bare name, a
+relative path, or a path to another program is left out, and the resume
+checks the name again before it types the path. A path that is no longer a
+file, such as a store path a later rebuild collected, falls back to the
+manifest's program.
 
 | Harness | Kept options (take a value) | Kept flags | Source |
 | --- | --- | --- | --- |
@@ -4013,7 +4041,7 @@ tuios does not resume such an agent. It stays a Resume row until you press
 
 ```toml
 [resume]
-argv         = ["myagent", "--resume", "{session_id}"]
+args         = ["--resume", "{session_id}"]
 keep_options = ["--model"]
 keep_flags   = ["--yolo"]
 keep_risky   = ["--yolo"]          # a flag, or option=value for one value

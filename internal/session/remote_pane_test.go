@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -497,19 +498,50 @@ func (s *specStream) Close() error { return nil }
 // one in the background. A rail one frame behind on a directory is not a fault
 // anybody can see; a rail that stops drawing while it asks is.
 //
-// Negative control: making Cwd wait for the reply fails here on the budget.
+// The link here never answers until the test lets it, and the reads run in a
+// synctest bubble: a read that waited on the link would leave every goroutine
+// blocked, which the bubble reports as a deadlock at once. No clock decides it.
+//
+// Negative control: making Cwd wait for the reply fails with that deadlock.
 func TestAskingWhereAPaneIsDoesNotBlockTheCaller(t *testing.T) {
-	_, socketPath := startTestDaemon(t)
-	fed := &socketFederation{socketPath: socketPath}
-	p := openTestPane(t, fed, hostedPaneSpec{Width: 80, Height: 24, Command: []string{"/bin/sh"}})
+	synctest.Test(t, func(t *testing.T) {
+		fed := &heldFederation{release: make(chan struct{})}
+		defer close(fed.release)
+		p := &remotePane{host: "build", id: "p1", fed: fed, stream: &scriptedStream{}, br: bufio.NewReader(&scriptedStream{})}
 
-	start := time.Now()
-	for range 50 {
-		p.Cwd()
+		for range 50 {
+			p.Cwd()
+		}
+		if got := fed.asked(); got > 1 {
+			t.Errorf("fifty reads asked the far machine %d times while the first ask was unanswered, want at most one", got)
+		}
+	})
+}
+
+type heldFederation struct {
+	release chan struct{}
+	mu      sync.Mutex
+	n       int
+}
+
+func (h *heldFederation) asked() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.n
+}
+
+func (h *heldFederation) OpenConnection(context.Context, string) (io.ReadWriteCloser, error) {
+	return nil, errors.New("not used")
+}
+
+func (h *heldFederation) Call(_ context.Context, _, verb string, _ any) (json.RawMessage, error) {
+	if verb == "pane-cwd" {
+		h.mu.Lock()
+		h.n++
+		h.mu.Unlock()
 	}
-	if took := time.Since(start); took > 100*time.Millisecond {
-		t.Errorf("fifty reads of the pane's directory took %v, so they were waiting on the far machine", took)
-	}
+	<-h.release
+	return json.RawMessage(`{"cwd":"/somewhere"}`), nil
 }
 
 func waitUntil(t *testing.T, cond func() bool, why string) {

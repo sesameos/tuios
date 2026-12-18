@@ -4,7 +4,7 @@
 #   go run ./herdrconv
 # Not verified against a live pane. herdr has no idle rule for it.
 
-schema_version = 1
+schema_version = 2
 id             = "kimi"
 display_name   = "Kimi"
 aliases        = ["kimi-cli", "kimi-code"]
@@ -109,5 +109,5 @@ bracketed_paste = true
 source          = "default: Enter sends CR in raw mode; not measured"
 
 [resume]
-argv   = ["kimi", "--session", "{session_id}"]
+args   = ["--session", "{session_id}"]
 source = "herdr src/agent_resume.rs; not measured"

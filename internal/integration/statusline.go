@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -466,14 +467,33 @@ func (t *Target) writeStatusLine(env Env, res *Result, tuios, then string, insta
 	return *res, nil
 }
 
-// StatusLineState reports what holds the status line slot. tuios is the
-// command a current entry runs.
+// StatusLineState reports what holds the status line slot: in the settings
+// file install edits, else the first current one in a settings file the
+// harness's [agents.integrations.NAME] table declares, else the first
+// installed one there. tuios is the command a current entry runs.
 func (t *Target) StatusLineState(env Env, tuios string) StatusLineStatus {
 	if !t.SupportsStatusLine() {
 		return StatusLineStatus{}
 	}
+	st := t.statusLineStateAt(env, t.Path(env), tuios)
+	if st.Current {
+		return st
+	}
+	for _, p := range declared(env.sources(t.ID).Settings) {
+		other := t.statusLineStateAt(env, p, tuios)
+		if other.Current {
+			return other
+		}
+		if other.Installed && !st.Installed {
+			st = other
+		}
+	}
+	return st
+}
+
+func (t *Target) statusLineStateAt(env Env, path, tuios string) StatusLineStatus {
 	st := StatusLineStatus{Supported: true}
-	have, err := readOptional(t.Path(env))
+	have, err := readOptional(path)
 	if err != nil || have == nil {
 		return st
 	}
@@ -488,7 +508,11 @@ func (t *Target) StatusLineState(env Env, tuios string) StatusLineStatus {
 	if slot.isCmd {
 		if program, version, then, ok := managedStatusLine(slot.command); ok {
 			st.Installed, st.Version, st.Then = true, version, then
-			st.Current = program == tuios && version == StatusLineVersion && slot.command == t.runner(env, tuios).statusLineCommand(then)
+			run := t.runner(env, tuios)
+			if tool := forwarderTool(slot.command); filepath.IsAbs(tool) && probeSocketTool(tool) {
+				run.Socket = tool
+			}
+			st.Current = program == tuios && version == StatusLineVersion && slot.command == run.statusLineCommand(then)
 			return st
 		}
 		st.Command = slot.command

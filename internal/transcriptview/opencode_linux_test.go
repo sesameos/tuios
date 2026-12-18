@@ -13,7 +13,9 @@ import (
 // password goes to no connection this user cannot be shown to hold, the export
 // runs only when no service is there, one fetch serves the reads of a
 // session for a moment, and an export that runs too long is killed with the
-// processes it started.
+// processes it started. That export sleeps for a day, so only
+// openCodeReadBudget can end the read; the test's guard is far past it, and a
+// read the guard ended waited on the export.
 func TestOpenCodeServiceRules(t *testing.T) {
 	page, err := os.ReadFile(filepath.Join("testdata", "opencode-messages.json"))
 	if err != nil {
@@ -85,13 +87,19 @@ func TestOpenCodeServiceRules(t *testing.T) {
 	t.Run("an export that runs too long", func(t *testing.T) {
 		dir := t.TempDir()
 		pids := filepath.Join(dir, "pids")
-		fakeExport(t, dir, "echo $$ >> "+pids+"; sleep 30 & echo $! >> "+pids+"; wait")
-		start := time.Now()
-		if _, err := read(filepath.Join(t.TempDir(), "service.json")); err != ErrService {
-			t.Fatalf("err %v, want ErrService", err)
-		}
-		if took := time.Since(start); took > openCodeReadBudget+time.Second {
-			t.Fatalf("the read took %v, past its budget", took)
+		fakeExport(t, dir, "echo $$ >> "+pids+"; sleep 86400 & echo $! >> "+pids+"; wait")
+		done := make(chan error, 1)
+		go func() {
+			_, err := read(filepath.Join(t.TempDir(), "service.json"))
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != ErrService {
+				t.Fatalf("err %v, want ErrService", err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("the read was still waiting at the test's guard: it waited on the export")
 		}
 		data, _ := os.ReadFile(pids)
 		for pid := range strings.FieldsSeq(string(data)) {

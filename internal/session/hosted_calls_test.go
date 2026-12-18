@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -79,9 +80,13 @@ func hostedHelperWindow(t *testing.T, hub *Daemon, far *farSide, sessionName str
 		t.Fatalf("create the session: %v", err)
 	}
 	raw, _ := json.Marshal(calls)
+	env, err := exec.LookPath("env")
+	if err != nil {
+		t.Fatalf("env is not on PATH: %v", err)
+	}
 	win, err := sess.AddDaemonWindowWith(NewWindowOptions{
 		Host: "build",
-		Command: []string{"/usr/bin/env",
+		Command: []string{env,
 			"TUIOS_HOSTED_HELPER=1",
 			"TUIOS_HOSTED_HELPER_SOCKET=" + far.socket,
 			"TUIOS_HOSTED_HELPER_CALLS=" + string(raw),
@@ -279,13 +284,16 @@ func TestAHostedPaneAttachesOnlyStashedFiles(t *testing.T) {
 // hostedCallsRetry, where a report goes through again. The wait does not hold
 // the owner on the dead channel.
 //
+// The pane's wait is an hour, so a channel that comes back before the test's
+// guard was redialed while the wait was in flight, not after it ran out.
+//
 // Negative control: with the owner waiting for its calls in flight before it
-// redials, no channel comes back until the pane's 60 second wait runs out.
+// redials, no channel comes back until the guard.
 func TestADroppedChannelIsReopenedWhileAWaitIsInFlight(t *testing.T) {
 	hub, far := startHubAndFar(t)
 	waitForHostUp(t, hub, "build")
 	sess, win, _ := hostedHelperWindow(t, hub, far, "global", []hostedHelperCall{
-		{Verb: "wait-for", Params: json.RawMessage(`{"condition":"agent-message","window":"$PANE","timeout":60000}`)},
+		{Verb: "wait-for", Params: json.RawMessage(`{"condition":"agent-message","window":"$PANE","timeout":3600000}`)},
 	})
 	hp := far.daemon.hostedPaneByAddress(win.ID)
 	if hp == nil {
@@ -303,16 +311,15 @@ func TestADroppedChannelIsReopenedWhileAWaitIsInFlight(t *testing.T) {
 	}, "the pane's wait never reached the owner")
 
 	_ = first.conn.Close()
-	start := time.Now()
+	guard := time.Now().Add(30 * time.Second)
 	var next *hostedCallChannel
 	for next == nil || next == first {
-		if time.Since(start) > hostedCallsRetry+3*time.Second {
-			t.Fatalf("no new report channel %v after the old one dropped", time.Since(start))
+		if time.Now().After(guard) {
+			t.Fatal("no new report channel by the test's guard: the owner waited on the dead channel's wait")
 		}
 		time.Sleep(50 * time.Millisecond)
 		next = hp.calls.current(0)
 	}
-	t.Logf("the channel was back after %v", time.Since(start))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -405,13 +412,9 @@ func TestAReportToAnOwnerTooOldToTakeItSaysSo(t *testing.T) {
 		t.Fatal("a pane opened without a window id was given a calls token")
 	}
 	cs := &connState{peerPID: hp.cmd.Process.Pid, done: make(chan struct{})}
-	start := time.Now()
 	_, verr, handled := d.forwardHostedCall(cs, "set-agent-state", json.RawMessage(fmt.Sprintf(`{"window":%q,"state":"idle"}`, hp.id)))
 	if !handled || verr == nil || verr.Code != ErrVerbProtocolMismatch {
-		t.Fatalf("the report was answered %v (handled %v), want protocol_mismatch", verr, handled)
-	}
-	if time.Since(start) > time.Second {
-		t.Errorf("the refusal waited %v for a channel an old owner never opens", time.Since(start))
+		t.Fatalf("the report was answered %v (handled %v), want protocol_mismatch: a wait for a channel an old owner never opens ends otherwise", verr, handled)
 	}
 }
 

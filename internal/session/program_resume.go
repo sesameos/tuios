@@ -16,8 +16,6 @@ const resumeOwnerGrace = 2 * time.Second
 
 const resumeOwnerDepth = 64
 
-const resumeLastTimes = 32
-
 func stripInheritedResumeToken() {
 	_ = os.Unsetenv(progresume.TokenEnv)
 }
@@ -94,7 +92,7 @@ func (r *paneResume) note(p *PTY, payload []byte, now time.Time) {
 		r.dropOwnerLocked(p, rep.PID)
 		return
 	}
-	r.noteTimeLocked(rep.PID, rep.Time)
+	r.noteTimeLocked(rep.PID, rep.Time, now)
 	if rep.Clear {
 		r.dropOwnerLocked(p, rep.PID)
 		return
@@ -110,9 +108,15 @@ func (r *paneResume) note(p *PTY, payload []byte, now time.Time) {
 	r.setLocked(p, rec)
 }
 
-func (r *paneResume) noteTimeLocked(pid int, t int64) {
-	if r.last == nil || len(r.last) >= resumeLastTimes {
+func (r *paneResume) noteTimeLocked(pid int, t int64, now time.Time) {
+	if r.last == nil {
 		r.last = make(map[int]int64, 4)
+	}
+	oldest := now.Unix() - int64(progresume.Window/time.Second)
+	for owner, at := range r.last {
+		if at < oldest {
+			delete(r.last, owner)
+		}
 	}
 	r.last[pid] = t
 }

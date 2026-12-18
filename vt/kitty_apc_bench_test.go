@@ -68,19 +68,22 @@ func BenchmarkCopyKittyFrame(b *testing.B) {
 }
 
 // TestAPCPayloadCostsAboutACopy is the budget: the parser takes the payload
-// of an APC string at a small multiple of the cost of copying it. It took a
-// payload one byte at a time through its state machine, at about 170 times
-// the cost of the copy, and a pane that streams kitty frames spent half of
-// the daemon and of the client there. The bulk path is about 10 times.
+// of an APC string in bulk, as a copy, not one byte at a time through its
+// state machine. The byte-at-a-time path cost about 170 times the copy, and a
+// pane that streams kitty frames spent half of the daemon and of the client
+// there. The bytes that take the per-byte path are counted, not timed: a few
+// a chunk at most, against the 1.4 MB a frame carries. BenchmarkWriteBareAPC
+// and BenchmarkCopyKittyFrame measure the time.
 func TestAPCPayloadCostsAboutACopy(t *testing.T) {
-	if testing.Short() || raceEnabled {
-		t.Skip("a timing budget; run without -short and without -race")
-	}
-	apc := testing.Benchmark(BenchmarkWriteBareAPC).NsPerOp()
-	cp := testing.Benchmark(BenchmarkCopyKittyFrame).NsPerOp()
-	t.Logf("one kitty frame: %d ns through the parser, %d ns to copy", apc, cp)
-	if apc > 40*cp {
-		t.Errorf("the parser takes %d ns for an APC payload, over 40 times the %d ns of a copy", apc, cp)
+	data := bytes.ReplaceAll(kittyFrame(), []byte("\x1b_G"), []byte("\x1b_X"))
+	chunks := bytes.Count(data, []byte("\x1b_X"))
+	e := vt.NewEmulator(80, 24)
+	_, _ = e.Write(data)
+	perByte := vt.ParserPutBytes(e)
+	limit := 8 * chunks
+	t.Logf("one kitty frame of %d bytes in %d chunks: %d bytes through the per-byte path (limit %d)", len(data), chunks, perByte, limit)
+	if perByte > limit {
+		t.Errorf("the parser took %d of %d APC bytes one at a time, want at most %d (a few a chunk)", perByte, len(data), limit)
 	}
 }
 

@@ -19,13 +19,13 @@
       }
       // (lib.mapAttrs' (n: lib.nameValuePair "package-${n}") self'.packages);
 
+      # The hooks that need no module graph. go vet, go test and golangci-lint
+      # run as checks.go-test and checks.go-lint (nix/gate.nix), the way the
+      # justfile and CI run them.
       pre-commit = {
         settings = {
           hooks = {
             gofmt.enable = true;
-            govet.enable = true;
-            golangci-lint.enable = true;
-            gotest.enable = true;
             treefmt = {
               enable = true;
               package = config.treefmt.build.wrapper;

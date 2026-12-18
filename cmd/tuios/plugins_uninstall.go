@@ -47,7 +47,7 @@ func uninstallPlugin(out io.Writer, arg string, yes bool) error {
 	if err != nil {
 		return err
 	}
-	dirs := herdrplugin.DefaultDirs(configPath, cfg.Dirs)
+	dirs := herdrplugin.DefaultDirs(cfg.Dirs)
 	lock, err := herdrplugin.ReadLock(dirs.LockPath())
 	if err != nil {
 		return err
@@ -149,6 +149,8 @@ func installedID(arg string, lock *herdrplugin.Lock, state *herdrplugin.State, e
 			return "", errfmt.Errorf("tuios did not install the plugin %s. Its folder is in [plugins] dirs in config.toml. Nothing was changed. Run tuios plugins unlink %s", arg, arg)
 		case herdrplugin.OriginTuios:
 			return "", errfmt.Errorf("tuios did not install the plugin %s. Its folder is in the tuios plugins folder: %s. Nothing was changed. Run tuios plugins disable %s, then remove the folder", arg, filepath.Dir(e.Path), arg)
+		case herdrplugin.OriginShared:
+			return "", errfmt.Errorf("tuios did not install the plugin %s. A system or Nix configuration provides it in %s. Nothing was changed. Change that configuration", arg, filepath.Dir(e.Path))
 		case herdrplugin.OriginHerdr, herdrplugin.OriginHerdrManaged:
 			return "", errfmt.Errorf("herdr installed the plugin %s, not tuios. Nothing was changed. Remove it with herdr. To stop it in tuios, run tuios plugins disable %s", arg, arg)
 		}

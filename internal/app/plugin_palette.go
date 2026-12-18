@@ -51,13 +51,9 @@ func (m *OS) pluginPaletteItems() []CommandPaletteItem {
 	if m.UserConfig == nil || len(m.UserConfig.Plugins.Enabled) == 0 || !m.IsDaemonSession || m.AttachedHost != "" {
 		return nil
 	}
-	path, err := config.GetConfigPath()
-	if err != nil {
-		return nil
-	}
 	cfg := m.UserConfig.Plugins
 	var items []CommandPaletteItem
-	for _, e := range herdrplugin.Discover(herdrplugin.DefaultDirs(path, cfg.Dirs), cfg.Enabled) {
+	for _, e := range herdrplugin.Discover(herdrplugin.DefaultDirs(cfg.Dirs), cfg.Enabled) {
 		if !e.Runnable() {
 			continue
 		}

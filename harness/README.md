@@ -64,13 +64,19 @@ answer.
 ## A manifest
 
 ```toml
-schema_version = 1
+schema_version = 2
 id = "my-agent"
 display_name = "My Agent"
 
 [detect]
 comm = ["my-agent"]          # the process name
 argv_path = ["@me/my-agent"] # an npm package run by node
+
+[launch]
+program = "my-agent"         # what starts it; empty is the first detect name
+
+[resume]
+args = ["--resume", "{session_id}"] # after the program
 
 [screen]
 enabled = true
@@ -93,6 +99,26 @@ claim idle must read the input box (`region = "prompt_box"`), and a bare
 process name under five letters needs `[detect.require]`, so a manifest
 cannot label an unrelated program as an agent.
 
+The program is named once, in `[launch] program`: a new agent runs it, and a
+resume runs it with `[resume] args`. `Manifest.Command` returns it.
+
+## Changing one value without a copy
+
+A file in a folder replaces a manifest with the same id whole, because rule
+lists cannot be merged safely. To change only `[launch]`, put a drop-in in
+`<folder>/<id>.d/*.toml`:
+
+```toml
+# <folder>/claude-code.d/10-nix.toml
+[launch]
+program = "/nix/store/…-claude-code/bin/claude"
+```
+
+Drop-ins apply after every whole file, folder by folder in the order `Load`
+gets them, then by file name, so a later one wins. A drop-in may hold only
+`[launch]`; another table or key, or an id no manifest has, is a load error
+and changes nothing.
+
 `herdrconv` converts a herdr detection manifest into a draft:
 
 ```sh
@@ -101,9 +127,11 @@ go run tuios.dev/harness/herdrconv path/to/agent.toml > draft.toml
 
 ## Version
 
-Version 0. The manifest format has its own version (`schema_version = 1`),
-and a new rule kind is added without a new version. The Go API may still
-change before v1.
+Version 0. The manifest format has its own version. Version 2 names the
+program in `[launch] program` and gives `[resume] args` without it. Version 1,
+whose `[resume] argv` starts with the program, still loads, and its first word
+becomes the program. A new rule kind is added without a new version. The Go
+API may still change before v1.
 
 ## License
 

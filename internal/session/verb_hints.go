@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/Gaurav-Gosain/tuios/internal/daemonclient"
@@ -227,6 +228,8 @@ func ClosestMatch(target string, candidates []string) string {
 	return closestMatch(target, candidates)
 }
 
+var closestMatchCompared atomic.Uint64
+
 func closestMatch(target string, candidates []string) string {
 	if target == "" || len(candidates) == 0 {
 		return ""
@@ -245,6 +248,7 @@ func closestMatch(target string, candidates []string) string {
 		if diff := targetLen - utf8.RuneCountInString(c); diff > limit || diff < -limit {
 			continue
 		}
+		closestMatchCompared.Add(1)
 		d := editDistance(strings.ToLower(target), strings.ToLower(c))
 		if d < bestDist || (d == bestDist && c < best) {
 			bestDist = d

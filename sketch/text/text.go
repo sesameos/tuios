@@ -18,6 +18,7 @@ package text
 import (
 	"errors"
 	"strings"
+	"sync/atomic"
 
 	sketch "tuios.dev/sketch/internal/engine"
 )
@@ -639,7 +640,10 @@ func safeString(s string) string {
 
 func isHint(r rune) bool { return r == 0x200b || r == 0xad }
 
+var widthMeasured atomic.Uint64
+
 func width(s string) int {
+	widthMeasured.Add(uint64(len(s)))
 	n := 0
 	for _, r := range s {
 		n += runeWidth(r)

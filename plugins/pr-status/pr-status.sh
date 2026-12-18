@@ -29,6 +29,7 @@ fi
 command -v gh >/dev/null 2>&1 || { show ""; exit 0; }
 
 # No pull request, or no gh login, is an empty text, and that is saved too.
+# shellcheck disable=SC2016 # a jq program: $checks is a jq variable, not the shell's.
 text=$(gh pr view --json number,state,statusCheckRollup --jq '
 	[.statusCheckRollup // [] | .[]
 		| if (.conclusion // "") != "" then .conclusion else (.state // .status // "") end] as $checks

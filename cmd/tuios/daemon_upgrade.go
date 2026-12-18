@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/Gaurav-Gosain/tuios/internal/config"
 	"github.com/Gaurav-Gosain/tuios/internal/envvars"
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 	"github.com/Gaurav-Gosain/tuios/internal/hostsync"
@@ -151,7 +152,7 @@ upgrade a named daemon.`,
 			return runDaemonUpgrade(cmd.OutOrStdout(), binary, asJSON, orRestart)
 		},
 	}
-	cmd.Flags().StringVar(&binary, "binary", "", "The tuios binary to run the daemon as. Defaults to this tuios")
+	cmd.Flags().StringVar(&binary, "binary", "", "The tuios binary to run the daemon as. Defaults to [daemon] binary, then this tuios")
 	addJSONFlag(cmd, &asJSON, "Print the outcome as one JSON object")
 	cmd.Flags().BoolVar(&orRestart, "or-restart", false, "When the daemon cannot be upgraded live, restart it with the binary instead, which ends running programs. Start one when none runs")
 	return cmd
@@ -237,6 +238,9 @@ func runDaemonUpgrade(out io.Writer, binary string, asJSON, orRestart bool) erro
 }
 
 func upgradeDaemon(say func(string, ...any), binary string, orRestart bool) (upgradeOutcome, error) {
+	if binary == "" {
+		binary = config.DeclaredDaemonBinary()
+	}
 	if binary == "" {
 		exe, err := os.Executable()
 		if err != nil {

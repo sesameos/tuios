@@ -118,9 +118,28 @@ type SkillStatus struct {
 	Newer bool `json:"newer,omitempty"`
 }
 
-// SkillState reports the stub at the harness's path.
+// SkillState reports the stub at the harness's path, else the first current
+// stub in a skills directory its [agents.integrations.NAME] table declares,
+// else the first stub there at all.
 func (t *Target) SkillState(env Env) SkillStatus {
-	st := SkillStatus{Path: t.SkillPath(env)}
+	st := skillStateAt(t.SkillPath(env))
+	if st.Path == "" || st.Current {
+		return st
+	}
+	for _, dir := range declared(env.sources(t.ID).Skills) {
+		other := skillStateAt(filepath.Join(dir, "tuios", "SKILL.md"))
+		if other.Current {
+			return other
+		}
+		if other.Installed && !st.Installed {
+			st = other
+		}
+	}
+	return st
+}
+
+func skillStateAt(path string) SkillStatus {
+	st := SkillStatus{Path: path}
 	if st.Path == "" {
 		return st
 	}

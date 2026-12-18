@@ -487,9 +487,7 @@ func (cl *cellLayer) blitClipped(canvas *frameCanvas, x, y int, clip image.Recta
 		if from >= to {
 			continue
 		}
-		if from >= 0 && to <= len(line) && !cl.spill[row] &&
-			!isPlaceholder(&line[from]) && (to == len(line) || !isPlaceholder(&line[to])) &&
-			!isPlaceholder(&src[from-x]) && !isPlaceholder(&src[to-x]) {
+		if cl.clipCopies(line, row, x, from, to) {
 			copy(line[from:to], src[from-x:to-x])
 			continue
 		}
@@ -504,6 +502,13 @@ func (cl *cellLayer) blitClipped(canvas *frameCanvas, x, y int, clip image.Recta
 			line.Set(cx, c)
 		}
 	}
+}
+
+func (cl *cellLayer) clipCopies(line uv.Line, row, x, from, to int) bool {
+	src := cl.buf.Lines[row]
+	return from >= 0 && to <= len(line) && !cl.spill[row] &&
+		!isPlaceholder(&line[from]) && (to == len(line) || !isPlaceholder(&line[to])) &&
+		!isPlaceholder(&src[from-x]) && !isPlaceholder(&src[to-x])
 }
 
 type clippedScreen struct {

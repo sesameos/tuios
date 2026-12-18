@@ -15,6 +15,7 @@ import (
 
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 	"github.com/Gaurav-Gosain/tuios/internal/jsonx"
+	"github.com/Gaurav-Gosain/tuios/internal/selfbin"
 	"github.com/Gaurav-Gosain/tuios/internal/serverscope"
 	"github.com/Gaurav-Gosain/tuios/internal/session"
 )
@@ -95,17 +96,7 @@ func resumeProgram(rexBin string) string {
 	if rexBin != "" {
 		return rexBin
 	}
-	self, err := os.Executable()
-	if err != nil {
-		return "tuios"
-	}
-	self, _ = filepath.EvalSymlinks(self)
-	if p, err := exec.LookPath("tuios"); err == nil {
-		if q, err := filepath.EvalSymlinks(p); err == nil && q == self {
-			return "tuios"
-		}
-	}
-	return self
+	return selfbin.Command()
 }
 
 func resumeArgvPair(argv []string) string {

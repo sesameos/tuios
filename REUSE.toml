@@ -1,0 +1,225 @@
+# Copyright and licensing of every file, per the REUSE Specification 3.3
+# (https://reuse.software/spec-3.3/). The first annotation covers tuios's own
+# code; each later one scopes a part that came from elsewhere to the holder
+# and licence its NOTICE or LICENSE file names, and wins over the first for
+# the paths it matches. checks.reuse (nix/checks.nix) runs `reuse lint`.
+version = 1
+
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "2025 Gaurav Gosain and contributors"
+SPDX-License-Identifier = "MIT"
+
+# Kero (NOTICE): the service units and the awake holders.
+[[annotations]]
+path = [
+  "internal/service/**",
+  "internal/session/awake_hold_unix.go",
+  "internal/session/awake_hold_windows.go",
+]
+SPDX-FileCopyrightText = [
+  "2026 EGOIST",
+  "2025 Gaurav Gosain and contributors",
+]
+SPDX-License-Identifier = "MIT"
+
+# guios is built on Kero (cmd/guios/NOTICE, cmd/guios/LICENSE.kero).
+[[annotations]]
+path = ["cmd/guios/**", "internal/guios/**"]
+SPDX-FileCopyrightText = [
+  "2026 EGOIST",
+  "2025 Gaurav Gosain and contributors",
+]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "cmd/guios/resources/fonts/OFL.txt"
+SPDX-FileCopyrightText = "2020 The JetBrains Mono Project Authors"
+SPDX-License-Identifier = "OFL-1.1"
+
+# Icons (cmd/guios/icons/README.md and the README beside each guios2 set).
+[[annotations]]
+path = ["cmd/guios/icons/f7-*.svg", "cmd/guios2/**/f7-*.svg"]
+SPDX-FileCopyrightText = "Vladimir Kharlampidi (Framework7 Icons)"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "cmd/guios/icons/meteor-*.svg"
+SPDX-FileCopyrightText = "zkreations (Meteor Icons)"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "cmd/guios/icons/octicon-*.svg"
+SPDX-FileCopyrightText = "GitHub, Inc. (Octicons)"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["cmd/guios/icons/lucide-*.svg", "cmd/guios2/**/lucide-*.svg"]
+SPDX-FileCopyrightText = "Lucide Contributors"
+SPDX-License-Identifier = "ISC"
+
+[[annotations]]
+path = [
+  "cmd/guios/icons/si-*.svg",
+  "cmd/guios2/**/si-*.svg",
+  "cmd/tuios-mobile/phone/assets/brands/*.svg",
+]
+SPDX-FileCopyrightText = "Simple Icons contributors (the logos are their owners' trademarks)"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = "internal/guios/fileicons/svg/**"
+SPDX-FileCopyrightText = "2026 The Pierre Computer Company"
+SPDX-License-Identifier = "MIT"
+
+# tuios-mobile assets.
+[[annotations]]
+path = "cmd/tuios-mobile/phone/assets/icons/**"
+SPDX-FileCopyrightText = [
+  "2026 Lucide Icons and Contributors",
+  "2013-present Cole Bemis (Feather)",
+]
+SPDX-License-Identifier = "ISC AND MIT"
+
+[[annotations]]
+path = "cmd/tuios-mobile/phone/assets/brands/LICENSE-simple-icons.md"
+SPDX-FileCopyrightText = "Simple Icons contributors"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = "cmd/tuios-mobile/phone/assets/fonts/Inter-*"
+SPDX-FileCopyrightText = "2016 The Inter Project Authors"
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = "cmd/tuios-mobile/phone/assets/fonts/JetBrainsMono-*"
+SPDX-FileCopyrightText = "2020 The JetBrains Mono Project Authors"
+SPDX-License-Identifier = "OFL-1.1"
+
+# Fonts the renderers draw text in (shot/fonts/README, sketch/raster/fonts/NOTICE).
+[[annotations]]
+path = ["shot/fonts/Go-Mono*", "shot/fonts/README", "sketch/raster/fonts/Go-Mono*"]
+SPDX-FileCopyrightText = "2016 Bigelow & Holmes Inc."
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "sketch/raster/fonts/Arimo-*"
+SPDX-FileCopyrightText = "2026 The Arimo Project Authors"
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = "sketch/raster/fonts/NOTICE"
+SPDX-FileCopyrightText = [
+  "2026 The Arimo Project Authors",
+  "2016 Bigelow & Holmes Inc.",
+]
+SPDX-License-Identifier = "OFL-1.1 AND BSD-3-Clause"
+
+# sketch is a Go port of pele (sketch/LICENSE).
+[[annotations]]
+path = "sketch/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 kepano (pele, the TypeScript original)"
+SPDX-License-Identifier = "MIT"
+
+# vt started as charmbracelet/x/vt; parser.go is from charmbracelet/x/ansi (vt/NOTICE).
+[[annotations]]
+path = ["vt/*.go", "vt/NOTICE", "vt/LICENSE"]
+SPDX-FileCopyrightText = [
+  "2023 Charmbracelet, Inc.",
+  "2025 Gaurav Gosain and contributors",
+]
+SPDX-License-Identifier = "MIT"
+
+# Unicode Character Database files, verbatim (the README beside each).
+[[annotations]]
+path = ["vt/testdata/unicode/*.txt", "internal/app/testdata/unicode/*.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2025 Unicode, Inc."
+SPDX-License-Identifier = "Unicode-3.0"
+
+# A copy of charmbracelet/fang v1.0.0 (internal/fang/fang.go, LICENSE.md).
+[[annotations]]
+path = "internal/fang/**"
+SPDX-FileCopyrightText = [
+  "2024-2025 Charmbracelet, Inc",
+  "2025 Gaurav Gosain and contributors",
+]
+SPDX-License-Identifier = "MIT"
+
+# Chroma lexer definitions, copied compressed by gen.go (COPYING).
+[[annotations]]
+path = ["internal/diffview/lexers/*.z", "internal/diffview/lexers/COPYING"]
+SPDX-FileCopyrightText = "2017 Alec Thomas"
+SPDX-License-Identifier = "MIT"
+
+# ptyspawn carries charmbracelet conpty (MIT) and Go (BSD-3-Clause) code; the
+# licences sit in the package directory.
+[[annotations]]
+path = "internal/ptyspawn/**"
+SPDX-FileCopyrightText = [
+  "2023 Charmbracelet, Inc.",
+  "2009 The Go Authors",
+  "2025 Gaurav Gosain and contributors",
+]
+SPDX-License-Identifier = "MIT AND BSD-3-Clause"
+
+# The CI plugin ports omaci (plugins/ci/NOTICE).
+[[annotations]]
+path = "plugins/ci/**"
+SPDX-FileCopyrightText = [
+  "2026 Jankees van Woezik",
+  "David Heinemeier Hansson",
+  "2025 Gaurav Gosain and contributors",
+]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "swatch/omarchy/testdata/**"
+SPDX-FileCopyrightText = "David Heinemeier Hansson"
+SPDX-License-Identifier = "MIT"
+
+# Detection manifests derived from herdr (harness/README.md; each derived
+# manifest's header names its herdr manifest version).
+[[annotations]]
+path = [
+  "harness/manifests/LICENSE-herdr",
+  "harness/manifests/amp.toml",
+  "harness/manifests/antigravity.toml",
+  "harness/manifests/claude-code.toml",
+  "harness/manifests/cline.toml",
+  "harness/manifests/codex.toml",
+  "harness/manifests/copilot.toml",
+  "harness/manifests/cursor-agent.toml",
+  "harness/manifests/devin.toml",
+  "harness/manifests/droid.toml",
+  "harness/manifests/gemini-cli.toml",
+  "harness/manifests/grok.toml",
+  "harness/manifests/hermes.toml",
+  "harness/manifests/kilo.toml",
+  "harness/manifests/kimi.toml",
+  "harness/manifests/kiro.toml",
+  "harness/manifests/letta.toml",
+  "harness/manifests/maki.toml",
+  "harness/manifests/opencode.toml",
+  "harness/manifests/pi.toml",
+  "harness/manifests/qoder.toml",
+  "harness/manifests/qwen.toml",
+]
+SPDX-FileCopyrightText = [
+  "herdr contributors (https://github.com/herdrdev/herdr)",
+  "2025 Gaurav Gosain and contributors",
+]
+SPDX-License-Identifier = "Apache-2.0 AND MIT"
+
+# Sources whose string literals contain SPDX tags that are data (fixtures, a
+# licence-detecting regexp), not the file's own licence.
+[[annotations]]
+path = [
+  "e2e/tui/plugins_trust_report_test.go",
+  "internal/herdrplugin/report.go",
+  "internal/lint/comments_test.go",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2025 Gaurav Gosain and contributors"
+SPDX-License-Identifier = "MIT"

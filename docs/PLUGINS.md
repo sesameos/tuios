@@ -644,21 +644,45 @@ calls. There tuios does not run the commands of a native plugin yet.
 
 ### Where tuios finds plugins
 
-tuios looks in five places, in this order:
+tuios looks in six places, in this order:
 
 1. The folders and manifests that `[plugins] dirs` in `config.toml` names.
    `tuios plugins link DIR` adds one.
 2. The tuios plugins folder: `$XDG_CONFIG_HOME/tuios/plugins/<folder>/`.
-3. The plugins in `plugins.lock`, which `tuios plugins install` writes.
+3. The shared plugins folders of the system and Nix configuration folders:
+   `tuios/plugins/<folder>/` in each folder of `$XDG_CONFIG_DIRS`.
+   `tuios plugins list` shows them as `shared`. See
+   [From a Nix or system configuration](#from-a-nix-or-system-configuration).
+4. The plugins in `plugins.lock`, which `tuios plugins install` writes.
    `tuios plugins list` shows them as `managed`, with the source and the
    commit.
-4. herdr's registry: `$XDG_CONFIG_HOME/herdr/plugins.json`, else
+5. herdr's registry: `$XDG_CONFIG_HOME/herdr/plugins.json`, else
    `~/.config/herdr/plugins.json`.
-5. herdr's managed checkouts: `~/.config/herdr/plugins/github/*`.
+6. herdr's managed checkouts: `~/.config/herdr/plugins/github/*`.
 
 tuios only reads herdr's files. It does not write to them. When two places
 have the same plugin id, the first one wins. `tuios plugins list` shows the
 other one with the error `plugin_id_shadowed`.
+
+### From a Nix or system configuration
+
+A configuration that tuios reads from `$XDG_CONFIG_DIRS` can bring plugins
+in its own `tuios/plugins/` folder, and enable them in its config. Such a
+configuration already sets every command tuios runs, so it also approves the
+tuios plugins it brings: each holds the grants its manifest asks for and
+runs with no answer on this machine. `tuios plugins list --json` shows
+`origin` `shared` and `approval` `declared`. `tuios plugins approve` and
+`tuios plugins uninstall` refuse such a plugin and change nothing; change the
+configuration that brings it. A copy with the same id in your own plugins
+folder wins over it, and waits for your approval as any other.
+
+The tuios Nix flake does this: `programs.tuios.plugins` (and the `plugins`
+argument of `tuios.lib.configure`) takes plugin folders by plugin id, places
+them in the store configuration folder and enables them.
+
+```nix
+programs.tuios.plugins."tuios.pr-status" = "${tuios}/plugins/pr-status";
+```
 
 ### Changes asked from a pane
 

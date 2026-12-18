@@ -284,7 +284,7 @@ type Plugin struct {
 	// approval must name (TrustOf).
 	Trust string `json:"trust_hash,omitempty"`
 	// Approval is the answer on this machine for a native plugin:
-	// ApprovalAllowed, ApprovalWaiting or ApprovalDenied.
+	// ApprovalAllowed, ApprovalWaiting, ApprovalDenied or ApprovalDeclared.
 	Approval string `json:"approval,omitempty"`
 }
 

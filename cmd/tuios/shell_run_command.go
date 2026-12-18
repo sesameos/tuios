@@ -11,6 +11,7 @@ import (
 
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 	"github.com/Gaurav-Gosain/tuios/internal/jsonx"
+	"github.com/Gaurav-Gosain/tuios/internal/shquote"
 	"github.com/spf13/cobra"
 )
 
@@ -66,24 +67,9 @@ func runLine(args []string) string {
 	}
 	words := make([]string, len(args))
 	for i, a := range args {
-		words[i] = shellWord(a)
+		words[i] = shquote.Arg(a)
 	}
 	return strings.Join(words, " ")
-}
-
-func shellWord(s string) string {
-	if s != "" && strings.IndexFunc(s, func(r rune) bool { return !plainShellRune(r) }) < 0 {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-func plainShellRune(r rune) bool {
-	switch {
-	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		return true
-	}
-	return strings.ContainsRune("-_./:=+,@%^", r)
 }
 
 func printRunResult(out, errs io.Writer, raw json.RawMessage) error {

@@ -13,8 +13,10 @@ import (
 
 	"github.com/Gaurav-Gosain/tuios/cmd/guios/locales"
 	"github.com/Gaurav-Gosain/tuios/cmd/guios2/store"
+	"github.com/Gaurav-Gosain/tuios/internal/agentspawn"
 	"github.com/Gaurav-Gosain/tuios/internal/guios/proto"
 	"github.com/Gaurav-Gosain/tuios/internal/session"
+	"github.com/Gaurav-Gosain/tuios/internal/shquote"
 )
 
 // Fields of the dialog, for where a notice shows.
@@ -34,8 +36,6 @@ const (
 	InFolder   = 0
 	InWorktree = 1
 )
-
-const startTimeout = 5 * time.Minute
 
 // Verber runs a verb of the daemon on a connection of its own, waiting up
 // to timeout: *client.Client.
@@ -140,7 +140,7 @@ func (sh *Sheet) FollowTask() {
 	if cur := strings.TrimSpace(sh.Branch.Peek()); cur != "" && cur != sh.branchAuto {
 		return
 	}
-	b := BranchName(sh.Task.Peek())
+	b := agentspawn.BranchName(sh.Task.Peek())
 	sh.Branch.Set(b)
 	sh.branchAuto = b
 }
@@ -170,7 +170,7 @@ func (sh *Sheet) SetWhere(w int) {
 
 // SetAttempts sets how many to start. More than one need worktrees.
 func (sh *Sheet) SetAttempts(n int) {
-	n = min(max(n, 1), MaxAttempts)
+	n = min(max(n, 1), agentspawn.MaxAttempts)
 	if n > 1 && sh.Where.Peek() != InWorktree {
 		if !sh.CanWorktree() {
 			sh.fail(FieldAttempts, sh.noWorktree())
@@ -246,7 +246,7 @@ func (sh *Sheet) start(info Info, task, branch, base, model string, worktree boo
 		verb, what = "fan", branch
 		spec := ag.Cmd
 		if model != "" {
-			spec += " --model " + shellWord(model)
+			spec += " --model " + shquote.Quote(model)
 		}
 		params["count"], params["name"], params["agent"], params["repo"] = attempts, branch, spec, sh.folder
 		if base != "" {
@@ -261,7 +261,7 @@ func (sh *Sheet) start(info Info, task, branch, base, model string, worktree boo
 		if sh.session != "" {
 			params["session"] = sh.session
 		}
-		if w := TaskWords(task, 3); len(w) > 0 {
+		if w := agentspawn.TaskWords(task, 3); len(w) > 0 {
 			params["name"] = strings.Join(w, "-")
 		}
 	}
@@ -276,7 +276,7 @@ func (sh *Sheet) start(info Info, task, branch, base, model string, worktree boo
 		sh.d.Notify(locales.SpawnStartingWorktree(ag.Cmd))
 	}
 	go func() {
-		raw, err := v.LongVerb(verb, params, startTimeout)
+		raw, err := v.LongVerb(verb, params, agentspawn.StartTimeout)
 		var res struct {
 			Session      string `json:"session"`
 			Reason       string `json:"reason"`

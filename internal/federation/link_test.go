@@ -19,7 +19,9 @@ import (
 // TestHostThatAcceptsThenHangsDoesNotBlock is the failure the whole design
 // worries about: a machine that answers the TCP connect and then says nothing.
 // A build that waited on the preamble would park a goroutine forever and the
-// listing would never return.
+// listing would never return. The test's own guard is far past the 400ms
+// connect timeout, and which of the two ended the listing is read from the
+// guard's context, not a clock.
 func TestHostThatAcceptsThenHangsDoesNotBlock(t *testing.T) {
 	var mu sync.Mutex
 	var transports []*silentTransport
@@ -40,18 +42,15 @@ func TestHostThatAcceptsThenHangsDoesNotBlock(t *testing.T) {
 		}
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	guard, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-
-	start := time.Now()
-	reports := m.Reports(ctx)
-	elapsed := time.Since(start)
+	reports := m.Reports(guard)
+	if guard.Err() != nil {
+		t.Fatal("the listing ended at the test's guard, not the connect timeout: it waited on a hung host")
+	}
 
 	if reports[0].Status != StatusUnreachable {
 		t.Fatalf("status is %q (%s), want unreachable", reports[0].Status, reports[0].Reason)
-	}
-	if elapsed > 3*time.Second {
-		t.Fatalf("the listing waited %v on a hung host; the connect timeout is 400ms", elapsed)
 	}
 	if !strings.Contains(reports[0].Reason, "did not answer") {
 		t.Errorf("reason does not say the host did not answer: %q", reports[0].Reason)
@@ -63,7 +62,8 @@ func TestHostThatAcceptsThenHangsDoesNotBlock(t *testing.T) {
 // on its own deadline, and the link must be kept while its pipe is still
 // carrying traffic: one slow listing is not a dead machine, and tearing the
 // link down for it threw away every attached session on it. Only a run of
-// failed calls ends the link.
+// failed calls ends the link. The test's guard is far past the 400ms call
+// timeout; a call the guard ended did not give up on its own deadline.
 func TestHostThatAnswersThenStopsFailsTheCall(t *testing.T) {
 	hang := make(chan struct{})
 	stub := startStubDaemon(t, func(verb string, _ json.RawMessage) (any, *RemoteError) {
@@ -86,14 +86,14 @@ func TestHostThatAnswersThenStopsFailsTheCall(t *testing.T) {
 		t.Fatalf("status is %q (%s / %s), want up before the hang", r.Status, r.Reason, r.Detail)
 	}
 
-	start := time.Now()
-	_, err := m.Call(ctx, "build", "list-sessions", nil)
-	elapsed := time.Since(start)
+	guard, cancelGuard := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelGuard()
+	_, err := m.Call(guard, "build", "list-sessions", nil)
+	if guard.Err() != nil {
+		t.Fatal("the call ended at the test's guard, not the call timeout")
+	}
 	if err == nil {
 		t.Fatal("the call against a wedged daemon succeeded")
-	}
-	if elapsed > 2*time.Second {
-		t.Fatalf("the call waited %v on a wedged daemon; the call timeout is 400ms", elapsed)
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("call returned %v, want a deadline", err)
@@ -158,20 +158,19 @@ func TestIncompatibleDaemonIsReportedNotUsed(t *testing.T) {
 // instead, and none of them survives teardown:
 //
 //  1. Nothing the remote writes into the stream is ever answered.
-//  2. The stream ends inside a budget far shorter than the test's own life, so
-//     a refusal that arrives only when the link dies is not a refusal.
+//  2. The stream ends while the test still holds the link: the link is torn
+//     down only at cleanup, after this function returns, so a refusal that
+//     would arrive only when the link dies never arrives, and the wait ends
+//     at the context's guard with a failure that says so.
 //  3. The link is still up afterwards and still answers a real verb. That is
 //     what separates "the hub closed one stream" from "everything collapsed",
 //     and it is the assertion the earlier version was missing.
 func TestHubRefusesAStreamOpenedByTheRemote(t *testing.T) {
 	hub, remote := duplexPipe(t)
 
-	const refusedIn = 2 * time.Second
-
 	type refusal struct {
 		err      error
 		gotBytes int
-		elapsed  time.Duration
 	}
 	answered := make(chan refusal, 1)
 	failed := make(chan error, 1)
@@ -215,10 +214,9 @@ func TestHubRefusesAStreamOpenedByTheRemote(t *testing.T) {
 		}
 		_, _ = s.Write([]byte(`{"id":99,"verb":"list-sessions"}` + "\n"))
 
-		started := time.Now()
 		buf := make([]byte, 4096)
 		n, rerr := s.Read(buf)
-		answered <- refusal{err: rerr, gotBytes: n, elapsed: time.Since(started)}
+		answered <- refusal{err: rerr, gotBytes: n}
 	}()
 
 	opts := testOptions(func(context.Context, Host) (Transport, error) { return hub, nil })
@@ -235,8 +233,8 @@ func TestHubRefusesAStreamOpenedByTheRemote(t *testing.T) {
 	case err := <-failed:
 		t.Fatalf("the remote half of the fixture failed: %v", err)
 	case got = <-answered:
-	case <-time.After(refusedIn):
-		t.Fatalf("the hub did not refuse the remote's stream within %v; a stream a peer opened is still open", refusedIn)
+	case <-ctx.Done():
+		t.Fatal("the hub never refused the remote's stream while the link was up; a stream a peer opened is still open")
 	}
 
 	if got.err == nil {
@@ -244,9 +242,6 @@ func TestHubRefusesAStreamOpenedByTheRemote(t *testing.T) {
 	}
 	if got.gotBytes != 0 {
 		t.Errorf("the hub answered %d byte(s) on a refused stream; a refusal carries no payload", got.gotBytes)
-	}
-	if got.elapsed >= refusedIn {
-		t.Errorf("the refusal took %v, which is not a refusal but a timeout", got.elapsed)
 	}
 
 	if r := mgr.Reports(ctx)[0]; r.Status != StatusUp {

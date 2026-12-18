@@ -3,7 +3,6 @@ package session
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 // TestClosestMatch_LongTargetIsCheap checks that the did-you-mean hint costs
@@ -14,30 +13,30 @@ import (
 // every registered verb, so a 16 MiB name burned about five seconds of CPU on
 // the connection's own goroutine, every request, for a suggestion that was
 // always empty. The distance is at least the length difference, so a candidate
-// that far away can never win and must never be compared.
+// that far away can never win and must never be compared: the count of
+// comparisons, not a clock, is what this checks.
 func TestClosestMatch_LongTargetIsCheap(t *testing.T) {
 	known := knownVerbNames()
 	if len(known) == 0 {
 		t.Fatal("no verbs registered")
 	}
 
+	before := closestMatchCompared.Load()
+	if got := closestMatch("list-verb", known); got != "list-verbs" {
+		t.Fatalf("closestMatch(list-verb) = %q, want list-verbs", got)
+	}
+	if closestMatchCompared.Load() == before {
+		t.Fatal("a near miss compared no candidate, so the counter does not see the work")
+	}
+
 	for _, size := range []int{1 << 16, 1 << 20, 4 << 20, 16 << 20} {
 		target := strings.Repeat("a", size)
-
-		done := make(chan string, 1)
-		start := time.Now()
-		go func() { done <- closestMatch(target, known) }()
-
-		select {
-		case got := <-done:
-			if elapsed := time.Since(start); elapsed > 2*time.Second {
-				t.Errorf("closestMatch on a %d-byte verb took %v", size, elapsed)
-			}
-			if got != "" {
-				t.Errorf("closestMatch on a %d-byte verb suggested %q", size, got)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("closestMatch on a %d-byte verb did not return within 10s", size)
+		before := closestMatchCompared.Load()
+		if got := closestMatch(target, known); got != "" {
+			t.Errorf("closestMatch on a %d-byte verb suggested %q", size, got)
+		}
+		if n := closestMatchCompared.Load() - before; n != 0 {
+			t.Errorf("closestMatch on a %d-byte verb computed %d edit distances, want none", size, n)
 		}
 	}
 }

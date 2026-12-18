@@ -10,6 +10,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/Gaurav-Gosain/tuios/internal/agentspawn"
 	"github.com/Gaurav-Gosain/tuios/internal/chromekit"
 	"github.com/Gaurav-Gosain/tuios/internal/composer"
 	"github.com/Gaurav-Gosain/tuios/internal/overlay"
@@ -364,7 +365,7 @@ func (m *OS) drawSpawnFields(c *ckCanvas, l ckLook, t spawnTone, p spawnLayout, 
 	limit := x + w - ckWidth(ckSeg{t: more}) - 2
 	var shown []int
 	for i, a := range s.agents {
-		if a.seen > 0 || a.installed || !s.read || slices.Contains(spawnCommon, a.id) {
+		if a.seen > 0 || a.installed || !s.read || slices.Contains(agentspawn.Common, a.id) {
 			shown = append(shown, i)
 		}
 	}

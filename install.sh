@@ -103,6 +103,7 @@ install_windows() {
     # entries such as %USERPROFILE%\bin stay unexpanded. Setting a variable
     # through [Environment] afterwards tells open programs (Explorer, Windows
     # Terminal) that the environment changed.
+    # shellcheck disable=SC2016 # PowerShell source: each $ is a PowerShell variable, not bash's.
     PS_SCRIPT='
         $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
         $path = $key.GetValue("Path", "", "DoNotExpandEnvironmentNames")
@@ -255,7 +256,7 @@ main() {
 
     # Create temporary directory
     TMP_DIR=$(mktemp -d)
-    trap 'rm -rf -- $TMP_DIR' EXIT
+    trap 'rm -rf -- "$TMP_DIR"' EXIT
 
     print_info "Downloading $ARCHIVE_NAME..."
     if ! download_file "$DOWNLOAD_URL" "$TMP_DIR/$ARCHIVE_NAME"; then

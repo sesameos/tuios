@@ -2,13 +2,13 @@ package app
 
 import (
 	"errors"
-	"os"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Gaurav-Gosain/tuios/internal/federation"
 	"github.com/Gaurav-Gosain/tuios/internal/jsonx"
+	"github.com/Gaurav-Gosain/tuios/internal/selfbin"
 	"github.com/Gaurav-Gosain/tuios/internal/session"
 	"github.com/Gaurav-Gosain/tuios/internal/sessiontree"
 )
@@ -212,14 +212,6 @@ func (m *OS) rexStatus(host string) (string, bool) {
 	return rexFederationStatus(srv.Status), true
 }
 
-func rexSelf() string {
-	self, err := os.Executable()
-	if err != nil {
-		return "tuios"
-	}
-	return self
-}
-
 func rexDownNote(srv session.RexServerRow) string {
 	note := "The Rex server " + srv.Name + " is not connected."
 	if srv.Reason != "" {
@@ -266,7 +258,7 @@ func openRexBlockCmd(server, blockID, sessionName string) tea.Cmd {
 				"session":       sessionName,
 				"name":          b.Label,
 				"focus":         true,
-				"command":       []string{rexSelf(), "rex-attach", srv.Target, "--block", b.ID, "--view"},
+				"command":       []string{selfbin.Running(), "rex-attach", srv.Target, "--block", b.ID, "--view"},
 				"close_on_exit": true,
 			})
 		}
@@ -290,7 +282,7 @@ func (m *OS) createRexBlock(server string) {
 	m.queueSidebarCmd(rexVerbCmd("start a Rex shell", "new-window", map[string]any{
 		"session":       m.SessionName,
 		"focus":         true,
-		"command":       []string{rexSelf(), "rex-attach", srv.Target},
+		"command":       []string{selfbin.Running(), "rex-attach", srv.Target},
 		"close_on_exit": true,
 	}))
 }

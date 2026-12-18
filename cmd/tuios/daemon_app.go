@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/Gaurav-Gosain/tuios/internal/selfbin"
 	"github.com/Gaurav-Gosain/tuios/internal/shquote"
 
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
@@ -97,25 +98,6 @@ func daemonAppTarget(app string) (string, error) {
 	return target, nil
 }
 
-func stableTuiosPath() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	resolved, err := filepath.EvalSymlinks(exe)
-	if err != nil {
-		return "", err
-	}
-	if onPath, err := exec.LookPath("tuios"); err == nil {
-		if abs, err := filepath.Abs(onPath); err == nil {
-			if r, err := filepath.EvalSymlinks(abs); err == nil && r == resolved {
-				return abs, nil
-			}
-		}
-	}
-	return exe, nil
-}
-
 func newDaemonAppCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "daemon-app",
@@ -161,11 +143,14 @@ func newDaemonAppInstallCommand() *cobra.Command {
 				appPath = defaultDaemonAppPath()
 			}
 			if binary == "" {
-				b, err := stableTuiosPath()
+				b, err := selfbin.Stable()
 				if err != nil {
 					return errfmt.Errorf("find the tuios binary: %w", err)
 				}
-				binary = b
+				binary = b.Path
+				if b.Versioned {
+					fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s changes when tuios is upgraded, and the app keeps running the old build. Set [daemon] binary, or put tuios on PATH, or pass --binary with a path that stays the same.\n", b.Path)
+				}
 			}
 			if !filepath.IsAbs(binary) {
 				return errfmt.Errorf("--binary must be an absolute path, not %q", binary)
@@ -201,7 +186,7 @@ func newDaemonAppInstallCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&appPath, "path", "", "Where to write the app (default ~/Applications/TUIOS Daemon.app)")
-	cmd.Flags().StringVar(&binary, "binary", "", "The tuios the app starts (default the tuios on PATH)")
+	cmd.Flags().StringVar(&binary, "binary", "", "The tuios the app starts (default [daemon] binary, else the tuios on PATH when it is this tuios)")
 	cmd.Flags().BoolVar(&force, "force", false, "Replace an app that is already there. This removes its Local Network permission")
 	cmd.Flags().BoolVar(&login, "login", false, "Also write a LaunchAgent that opens the app at login")
 	return cmd

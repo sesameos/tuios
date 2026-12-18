@@ -28,6 +28,26 @@ tuios integration uninstall omarchy   # turns the widget off, removes both
 
 Uninstall gives the menu file back as it was before install.
 
+## From a Nix or other declared configuration
+
+A configuration can build the plugin into a folder of its own and link that
+folder at `~/.config/omarchy/plugins/tuios.agents`:
+
+```sh
+tuios integration render omarchy --command /path/to/tuios --plugin-dir /path/to/tuios.agents
+```
+
+The manifest and the menu row name the menu script by its full path in that
+folder. The tuios Nix flake does this: `tuios.lib.configure` renders the plugin
+with the configured tuios at `share/tuios/omarchy/tuios.agents`
+(`passthru.omarchyPlugin`); link it with Home Manager's `xdg.configFile`.
+
+When the plugin folder resolves to a folder tuios cannot write, such as a Nix
+store path, the plugin is declared. `status` judges that folder against what
+this tuios renders for it, running the tuios its manifest names, and
+`install` and `uninstall` refuse and change nothing. The menu row in
+`omarchy-menu.jsonc` stays yours; `render` prints it.
+
 ## The widget
 
 The widget shows a count of the items that need you: approvals, questions,

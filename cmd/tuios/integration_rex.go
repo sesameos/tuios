@@ -45,6 +45,9 @@ func rexRunner() (integration.RexRunner, error) {
 }
 
 func runRexInstall(force, backend bool) error {
+	if err := integration.RefuseDeclaredRex(integration.SystemEnv()); err != nil {
+		return err
+	}
 	rex, err := rexRunner()
 	if err != nil {
 		return err
@@ -85,19 +88,33 @@ func runRexStatus(w io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(w, "Rex config: %s\n", st.Config)
-	switch st.LuaState {
-	case "missing":
-		fmt.Fprintf(w, "tuios.lua: not there. Run tuios integration install rex.\n")
-	case "current":
-		fmt.Fprintf(w, "tuios.lua: current (version %d).\n", st.LuaVersion)
-	case "older":
-		fmt.Fprintf(w, "tuios.lua: version %d, older than this tuios ships. Run tuios integration install rex to update it.\n", st.LuaVersion)
-	case "edited":
-		fmt.Fprintf(w, "tuios.lua: has changes of your own. tuios integration install rex --force replaces it.\n")
-	default:
-		fmt.Fprintf(w, "tuios.lua: a file tuios did not write.\n")
+	if st.Declared {
+		fmt.Fprintf(w, "tuios.lua: %s, declared by [rex] lua.\n", st.Lua)
+		switch st.LuaState {
+		case "missing":
+			fmt.Fprintf(w, "tuios.lua: the declared file is not there. Fix the configuration that declares it.\n")
+		case "current":
+			fmt.Fprintf(w, "tuios.lua: current (version %d).\n", st.LuaVersion)
+		default:
+			fmt.Fprintf(w, "tuios.lua: not the one this tuios ships (version %d). Point [rex] lua at the tuios.lua of this tuios's package.\n", st.LuaVersion)
+		}
+	} else {
+		switch st.LuaState {
+		case "missing":
+			fmt.Fprintf(w, "tuios.lua: not there. Run tuios integration install rex.\n")
+		case "current":
+			fmt.Fprintf(w, "tuios.lua: current (version %d).\n", st.LuaVersion)
+		case "older":
+			fmt.Fprintf(w, "tuios.lua: version %d, older than this tuios ships. Run tuios integration install rex to update it.\n", st.LuaVersion)
+		case "edited":
+			fmt.Fprintf(w, "tuios.lua: has changes of your own. tuios integration install rex --force replaces it.\n")
+		default:
+			fmt.Fprintf(w, "tuios.lua: a file tuios did not write.\n")
+		}
 	}
 	switch st.Line {
+	case "declared":
+		fmt.Fprintf(w, "init.lua: the configuration that declares [rex] lua loads it; whether Rex lists the tuios actions is the check.\n")
 	case "marked":
 		fmt.Fprintf(w, "init.lua: requires tuios (the line install added).\n")
 	case "by_hand":

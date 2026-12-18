@@ -48,9 +48,12 @@ if [[ $- == *i* && -z ${__tuios_marks+x} ]] &&
         # /etc/profile.d script is one: a login bash read its A, B and D, and
         # no C, and run refused the pane. C is read from PS0 alone, below.
         builtin local text="${PS1-}"$'\n'"${PS0-}"$'\n'"${PROMPT_COMMAND[*]-}"
-        local -a names=()
+        local -a names=() words=()
         builtin local word
-        for word in ${PROMPT_COMMAND[*]//[;&|()]/ } ${precmd_functions[*]-}; do
+        # Split the commands into words on blanks, the separators turned into
+        # blanks first, so each function name stands alone.
+        builtin read -ra words <<<"${PROMPT_COMMAND[*]//[;&|()]/ } ${precmd_functions[*]-}"
+        for word in "${words[@]}"; do
             if builtin declare -F -- "$word" >/dev/null 2>&1; then
                 names+=("$word")
             fi

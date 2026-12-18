@@ -208,24 +208,26 @@ func TestFrameBudgetReadsLargeFramesInTurn(t *testing.T) {
 
 	t.Run("a keystroke frame is never charged", func(t *testing.T) {
 		d := testFrameDaemon(t)
-		fr := newFrameReader(t)
-		release, ok := d.readBudgetFor(fr.cs).acquire(personBudgetBytes, time.Second)
-		if !ok {
-			t.Fatal("could not spend the budget")
-		}
-		defer release()
-		go func() {
-			_ = WritePTYInput(fr.client, "00000000-0000-0000-0000-000000000000", make([]byte, largeFrame-64))
-		}()
-		start := time.Now()
-		if _, done, err := d.readClientFrame(fr.cs, fr.br); err != nil {
-			t.Fatalf("a small input frame on a spent budget: %v", err)
-		} else {
-			done()
-		}
-		if time.Since(start) > readBudgetWait/2 {
-			t.Fatal("a small input frame waited for the budget")
-		}
+		synctest.Test(t, func(t *testing.T) {
+			fr := newFrameReader(t)
+			release, ok := d.readBudgetFor(fr.cs).acquire(personBudgetBytes, time.Second)
+			if !ok {
+				t.Fatal("could not spend the budget")
+			}
+			defer release()
+			go func() {
+				_ = WritePTYInput(fr.client, "00000000-0000-0000-0000-000000000000", make([]byte, largeFrame-64))
+			}()
+			start := time.Now()
+			if _, done, err := d.readClientFrame(fr.cs, fr.br); err != nil {
+				t.Fatalf("a small input frame on a spent budget: %v", err)
+			} else {
+				done()
+			}
+			if waited := time.Since(start); waited != 0 {
+				t.Fatalf("a small input frame waited %v for the budget", waited)
+			}
+		})
 	})
 
 	t.Run("a link draws on its own budget", func(t *testing.T) {
@@ -394,8 +396,10 @@ func TestConnectionCaps(t *testing.T) {
 
 // TestSendTextIntoPanesThatDoNotRead sends 200 KiB of text into each of two
 // panes whose programs never read, so both send-texts block in the write to
-// the pane. Three 200 KiB set-buffer calls must then succeed at once: the
-// blocked verbs must not hold the read budget. A third send-text into one of
+// the pane. Three 200 KiB set-buffer calls must then succeed: the blocked
+// verbs must not hold the read budget. A set-buffer the budget held back is
+// refused busy after readBudgetWait, so an answer without an error is the
+// budget being free. A third send-text into one of
 // the blocked panes must be refused as busy, after its wait for the slot.
 func TestSendTextIntoPanesThatDoNotRead(t *testing.T) {
 	d, sock := startTestDaemon(t)
@@ -444,13 +448,9 @@ func TestSendTextIntoPanesThatDoNotRead(t *testing.T) {
 	data := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("b"), 150<<10))
 	for i := range 3 {
 		c := dialVerb(t, sock)
-		start := time.Now()
 		resp := c.call(t, `{"id":1,"verb":"set-buffer","params":{"name":"b`+string(rune('0'+i))+`","data_b64":"`+data+`"}}`)
 		if e := resp["error"]; e != nil {
 			t.Fatalf("set-buffer %d with two send-texts blocked: %v", i+1, e)
-		}
-		if waited := time.Since(start); waited > readBudgetWait/2 {
-			t.Fatalf("set-buffer %d waited %v for the budget", i+1, waited)
 		}
 	}
 

@@ -196,6 +196,7 @@ check() {
 	local mod_go work_go
 	# Read from the files: go work edit -json in Go 1.26 leaves the toolchain
 	# line out.
+	# shellcheck disable=SC2016 # an awk program: $1 and $2 are awk fields.
 	local lines='$1 == "go" { g = $2 } $1 == "toolchain" { t = $2 } END { printf "go %s toolchain %s", g ? g : "-", t ? t : "-" }'
 	mod_go=$(awk "$lines" go.mod)
 	work_go=$(awk "$lines" go.work)

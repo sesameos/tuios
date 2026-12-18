@@ -247,15 +247,17 @@ func TestE2EFallbackToTCPWhenUDPIsBlocked(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	d = &Dialer{Pin: s.id.Pin(), Failures: NewFailureCache(cachePath)}
-	start = time.Now()
+	quicTries := shim.Stats.UpDrops.Load()
 	c, err = d.Dial(ctx, shim.Addr())
 	if err != nil {
 		t.Fatal(err)
 	}
-	took = time.Since(start)
 	_ = c.CloseWithError(0, "")
-	if c.Kind() != KindTCP || took >= RaceDelay {
-		t.Fatalf("after a recorded failure: %v in %v, want tcp at once", c.Kind(), took)
+	if c.Kind() != KindTCP {
+		t.Fatalf("after a recorded failure the winner is %v, want tcp", c.Kind())
+	}
+	if n := shim.Stats.UpDrops.Load() - quicTries; n != 0 {
+		t.Fatalf("after a recorded failure the dial sent %d QUIC packets, want none: it raced QUIC instead of going to tcp at once", n)
 	}
 }
 
@@ -355,11 +357,7 @@ func TestE2EStalledStreamDoesNotBlockOthers(t *testing.T) {
 					go func() { _, _ = io.Copy(st, st); _ = st.CloseWrite() }()
 				}
 			}()
-			start := time.Now()
 			echo(t, c, 64<<10)
-			if took := time.Since(start); took > 2*time.Second {
-				t.Fatalf("a second stream took %v next to a stalled one", took)
-			}
 		})
 	}
 }

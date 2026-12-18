@@ -1,4 +1,4 @@
-schema_version = 1
+schema_version = 2
 id             = "pi"
 display_name   = "Pi"
 priority       = 50
@@ -86,7 +86,7 @@ source      = "pi --help, pi 1.6.0"
 # lands in the same working directory, which is the project the session was
 # saved under.
 [resume]
-argv   = ["pi", "--session", "{session_id}"]
+args   = ["--session", "{session_id}"]
 source = "pi --help: --session <path|id> opens by file path, exact ID, or partial ID"
 # From pi --help (pi 0.73.1). -p/--print, messages, -c/--continue and
 # -r/--resume are left behind. pi's --mode is its output mode, so it stays too.

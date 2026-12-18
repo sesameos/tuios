@@ -2,60 +2,48 @@ package integration
 
 import (
 	"bytes"
-	"io/fs"
 	"os"
-	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/Gaurav-Gosain/tuios/internal/tarpack"
 )
 
-// TestAssetArchiveMatchesFiles holds assets.tar.gz to assets/. It fails when a
-// plugin file is edited without go generate, which would install the old one.
+// TestAssetArchiveMatchesFiles holds assets.tar.gz to the files named by
+// the generate line in targets.go, read the way gen.go reads them, so the Omarchy
+// plugin and Rex's tuios.lua come from integrations/ (where their own tests
+// run) with no copy beside them. It fails when a file is edited without go
+// generate, which would install the old one.
 func TestAssetArchiveMatchesFiles(t *testing.T) {
-	packed := assets()
-	n := 0
-	err := filepath.WalkDir("assets", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		n++
-		want, err := os.ReadFile(p)
-		if !bytes.Equal(packed[filepath.ToSlash(p)], want) {
-			t.Errorf("%s differs from its copy in the archive; run go generate ./internal/integration", p)
-		}
-		return err
-	})
+	src, err := os.ReadFile("targets.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(packed) != n {
-		t.Errorf("the archive holds %d files and assets/ %d; run go generate ./internal/integration", len(packed), n)
+	const directive = "//go:generate go run ../tarpack/gen.go assets.tar.gz "
+	var args []string
+	for line := range strings.Lines(string(src)) {
+		if rest, ok := strings.CutPrefix(line, directive); ok {
+			args = strings.Fields(rest)
+		}
 	}
-}
-
-// TestOmarchyPluginMatchesItsSource: the widget install writes into
-// Omarchy's plugin folder is the one in integrations/omarchy, which the e2e
-// test reads.
-func TestOmarchyPluginMatchesItsSource(t *testing.T) {
-	for _, name := range []string{"manifest.json", "Widget.qml", "tuios-menu"} {
-		src, err := os.ReadFile(filepath.Join("..", "..", "integrations", "omarchy", OmarchyPluginID, name))
+	if len(args) == 0 {
+		t.Fatal("targets.go has no go:generate line for assets.tar.gz")
+	}
+	files, err := tarpack.Collect(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed := assets()
+	for _, f := range files {
+		want, err := os.ReadFile(f.Path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal(src, assets()["assets/omarchy/"+OmarchyPluginID+"/"+name]) {
-			t.Errorf("integrations/omarchy/%s/%s differs from its copy in assets/omarchy; copy it there and run go generate ./internal/integration", OmarchyPluginID, name)
+		if !bytes.Equal(packed[f.Name], want) {
+			t.Errorf("%s (%s) differs from its copy in the archive; run go generate ./internal/integration", f.Path, f.Name)
 		}
 	}
-}
-
-// TestRexLuaMatchesItsSource: the tuios.lua install writes into Rex's config
-// folder is the one in integrations/rex, where its stub tests run. A change
-// there that is not copied here would install a file the tests never saw.
-func TestRexLuaMatchesItsSource(t *testing.T) {
-	src, err := os.ReadFile(filepath.Join("..", "..", "integrations", "rex", "tuios.lua"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(src, RexLua()) {
-		t.Errorf("integrations/rex/tuios.lua differs from %s; copy it there and run go generate ./internal/integration", rexLuaAsset)
+	if len(packed) != len(files) {
+		t.Errorf("the archive holds %d files and the go:generate line names %d; run go generate ./internal/integration", len(packed), len(files))
 	}
 }

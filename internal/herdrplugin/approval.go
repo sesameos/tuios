@@ -23,6 +23,11 @@ const (
 	ApprovalWaiting = "waiting"
 	// ApprovalDenied: the person denied this trust hash.
 	ApprovalDenied = "denied"
+	// ApprovalDeclared: the plugin is in a shared plugins folder
+	// (OriginShared), so the configuration that provides it approved it,
+	// with the grants its manifest asks for. No answer on this machine
+	// changes it; that configuration does.
+	ApprovalDeclared = "declared"
 )
 
 type approval struct {
@@ -129,7 +134,7 @@ func TrustOf(p *Plugin, lock *LockEntry) string {
 	return TrustHash(LocalPrefix+canonical(p.PluginRoot), p, p.Grants)
 }
 
-func applyApproval(d Dirs, p *Plugin, lock *LockEntry) *Error {
+func applyApproval(d Dirs, p *Plugin, lock *LockEntry, declared bool) *Error {
 	grants := p.Grants
 	if lock != nil {
 		grants = lock.Grants
@@ -138,6 +143,11 @@ func applyApproval(d Dirs, p *Plugin, lock *LockEntry) *Error {
 	p.Trust = TrustOf(p, lock)
 	if p.RunsNothing() && len(grants) == 0 {
 		p.Approval = ApprovalAllowed
+		return nil
+	}
+	if declared {
+		p.Approval = ApprovalDeclared
+		p.Held = slices.Clone(grants)
 		return nil
 	}
 	x := approvalOf(d.ApprovalsPath(), p, p.Trust)

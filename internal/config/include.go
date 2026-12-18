@@ -102,7 +102,14 @@ type LayeredConfig struct {
 	// write accepts that.
 	MainMissing bool
 
+	absent []absentLayer
+
 	merged map[string]any
+}
+
+type absentLayer struct {
+	layer ConfigLayer
+	at    int
 }
 
 // LoadLayered reads config.toml at mainPath and every file it brings in. A
@@ -201,6 +208,12 @@ func (l *layerLoader) visit(path string, optional bool, kind LayerKind, from str
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			l.lc.Missing = append(l.lc.Missing, path)
+			if optional && kind == LayerInclude {
+				l.lc.absent = append(l.lc.absent, absentLayer{
+					layer: ConfigLayer{Path: path, Real: real, Kind: kind, From: from, Values: map[string]any{}},
+					at:    len(l.lc.Layers),
+				})
+			}
 			if !optional {
 				l.lc.Warnings = append(l.lc.Warnings, fmt.Sprintf("%s includes %s, which does not exist. tuios skips it.", l.show(from), l.show(path)))
 			}
@@ -387,13 +400,7 @@ func fileWritable(path string) bool {
 		}
 		dir = filepath.Dir(dir)
 	}
-	probe, err := os.CreateTemp(dir, ".tuios-write-check-*")
-	if err != nil {
-		return false
-	}
-	_ = probe.Close()
-	_ = os.Remove(probe.Name())
-	return true
+	return pathroot.CanCreateIn(dir)
 }
 
 // Merged is every layer merged into one table, in merge order, with the

@@ -91,26 +91,6 @@ func BinaryMode(target string) os.FileMode {
 	return 0o755
 }
 
-// Writable reports whether a new file can be created in dir, which is what the
-// rename actually needs. It is not the same question as whether the target file
-// is writable: a read-only file in a writable directory can be replaced, and a
-// writable file in a directory owned by root cannot.
-//
-// Tested by trying rather than by reading permission bits, because the bits do
-// not account for the effective user, for group membership, or for a read-only
-// mount, and the answer has to be right or the command refuses for the wrong
-// reason.
-func Writable(dir string) bool {
-	f, err := os.CreateTemp(dir, ".tuios-update-probe-*")
-	if err != nil {
-		return false
-	}
-	name := f.Name()
-	_ = f.Close()
-	_ = os.Remove(name)
-	return true
-}
-
 // ExecutableName is the file name a binary has on this platform.
 func ExecutableName(binary string) string {
 	if runtime.GOOS == "windows" {

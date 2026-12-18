@@ -5,11 +5,52 @@ package dockengine
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/Gaurav-Gosain/tuios/internal/config"
 )
+
+type gatedRun struct {
+	in, out string
+}
+
+func newGatedRun(t *testing.T) gatedRun {
+	t.Helper()
+	dir := t.TempDir()
+	g := gatedRun{in: filepath.Join(dir, "in"), out: filepath.Join(dir, "out")}
+	for _, p := range []string{g.in, g.out} {
+		if err := syscall.Mkfifo(p, 0o600); err != nil {
+			t.Fatalf("mkfifo: %v", err)
+		}
+	}
+	return g
+}
+
+func (g gatedRun) command(then string) string {
+	return "read _ <" + g.in + "; read _ <" + g.out + "; " + then
+}
+
+func (g gatedRun) pass(t *testing.T, fifo string) {
+	t.Helper()
+	f, err := os.OpenFile(fifo, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatalf("open %s: %v", fifo, err)
+	}
+	if _, err := f.WriteString("\n"); err != nil {
+		t.Fatalf("write %s: %v", fifo, err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close %s: %v", fifo, err)
+	}
+}
+
+func pendingOf(e *Engine, c *Component) (running, pending bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return c.running, c.pending
+}
 
 // TestDockEngineCoalescesAnEventMidRun: an event that lands while the command
 // is running is kept as one pending re-run rather than dropped, for a rail
@@ -17,11 +58,16 @@ import (
 // event that lands mid-run would otherwise leave the old value on screen until
 // the next event (issue 1416).
 //
-// Deterministic: the command sleeps past the debounce, so the second event
-// is guaranteed to land in flight.
+// The command stops at two FIFOs, in and out. The test passes a gate by
+// opening its FIFO for writing, which returns only once the command has opened
+// it for reading, so each pass is a handoff that says where the run is. The
+// run is held between its two gates while the events fire, so they land in
+// flight by construction. The second run is held the same way and holds
+// no pending re-run of its own, and nothing fires after it, so a third run
+// cannot start.
 //
 // Negative control, confirmed red: drop the Coalesce branch from fire. The
-// third update never arrives.
+// pending re-run is never recorded.
 func TestDockEngineCoalescesAnEventMidRun(t *testing.T) {
 	t.Run("rail section", func(t *testing.T) {
 		testDockEngineCoalesces(t, &Component{Name: "rail/custom", MultiLine: true, Coalesce: true})
@@ -32,39 +78,40 @@ func TestDockEngineCoalescesAnEventMidRun(t *testing.T) {
 }
 
 func testDockEngineCoalesces(t *testing.T, comp *Component) {
-	dir := t.TempDir()
-	mark := filepath.Join(dir, "mark")
+	mark := filepath.Join(t.TempDir(), "mark")
 	if err := os.WriteFile(mark, []byte("first\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	comp.Command = "sleep 1; cat " + mark
+	g := newGatedRun(t)
+	comp.Command = g.command("cat " + mark)
 	comp.Refresh = config.DockRefresh{Kind: config.DockRefreshEvent, Events: []string{"window-focused"}}
 	engine := New([]*Component{comp}, nil)
 	t.Cleanup(engine.Stop)
+	comp = engine.comps[comp.Name]
 	engine.SetRailContext(RailContext{Width: 26, Height: 10})
 	engine.Start()
 
-	first := awaitDockUpdate(t, engine, 5*time.Second, "the run at start")
-	if first.Text != "first" {
+	g.pass(t, g.in)
+	engine.fire(comp)
+	engine.fire(comp)
+	if running, pending := pendingOf(engine, comp); !running || !pending {
+		t.Fatalf("two events mid-run left running=%v pending=%v, want one pending re-run", running, pending)
+	}
+	g.pass(t, g.out)
+	if first := awaitDockUpdate(t, engine); first.Text != "first" {
 		t.Fatalf("the first run read %q, want first", first.Text)
 	}
-	engine.NotifyEvent("window-focused")
-	time.Sleep(500 * time.Millisecond)
+
 	if err := os.WriteFile(mark, []byte("second\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	engine.NotifyEvent("window-focused")
-	engine.NotifyEvent("window-focused")
-
-	second := awaitDockUpdate(t, engine, 5*time.Second, "the run the first event started")
-	third := awaitDockUpdate(t, engine, 5*time.Second, "the one pending re-run")
-	if third.Text != "second" {
-		t.Fatalf("the pending re-run read %q after %q, want second", third.Text, second.Text)
+	g.pass(t, g.in)
+	if running, pending := pendingOf(engine, comp); !running || pending {
+		t.Fatalf("the re-run has running=%v pending=%v, want it running with no re-run of its own: two events cost two re-runs", running, pending)
 	}
-	select {
-	case extra := <-engine.Updates():
-		t.Fatalf("a burst of two events mid-run cost two re-runs, the second read %q", extra.Text)
-	case <-time.After(2 * time.Second):
+	g.pass(t, g.out)
+	if second := awaitDockUpdate(t, engine); second.Text != "second" {
+		t.Fatalf("the pending re-run read %q, want second", second.Text)
 	}
 }
 
@@ -72,14 +119,15 @@ func testDockEngineCoalesces(t *testing.T, comp *Component) {
 // slower than its interval polls at the rate it can manage, so the interval
 // that lands mid-run is dropped and queues nothing, and the process count stays
 // at one. The deadline is an hour off, so the only trigger here is the fire this
-// test makes, and the only way to a second update is a queued re-run.
+// test makes while the run is held between its gates.
 //
 // Negative control: make fire keep a re-run for every kind of refresh. The
-// second update arrives.
+// run records a pending re-run.
 func TestDockEngineDropsAnIntervalMidRun(t *testing.T) {
+	g := newGatedRun(t)
 	comp := &Component{
 		Name:    "custom/poll",
-		Command: "sleep 1; echo polled",
+		Command: g.command("echo polled"),
 		Refresh: config.DockRefresh{Kind: config.DockRefreshInterval, Interval: time.Hour},
 	}
 	engine := New([]*Component{comp}, nil)
@@ -87,25 +135,13 @@ func TestDockEngineDropsAnIntervalMidRun(t *testing.T) {
 	comp = engine.comps[comp.Name]
 	engine.Start()
 
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		engine.mu.Lock()
-		running := comp.running
-		engine.mu.Unlock()
-		if running {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the run at start never began")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	g.pass(t, g.in)
 	engine.fire(comp)
-
-	awaitDockUpdate(t, engine, 5*time.Second, "the run at start")
-	select {
-	case extra := <-engine.Updates():
-		t.Fatalf("an interval mid-run queued a re-run, which read %q", extra.Text)
-	case <-time.After(2 * time.Second):
+	if running, pending := pendingOf(engine, comp); !running || pending {
+		t.Fatalf("an interval mid-run left running=%v pending=%v, want it dropped", running, pending)
+	}
+	g.pass(t, g.out)
+	if u := awaitDockUpdate(t, engine); u.Text != "polled" {
+		t.Fatalf("the run read %q, want polled", u.Text)
 	}
 }

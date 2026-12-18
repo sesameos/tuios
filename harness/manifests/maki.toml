@@ -10,7 +10,7 @@
 # requests and the plan-complete form replace the input box above the status
 # bar. Maki sets neither an OSC title nor OSC 9;4 progress.
 
-schema_version = 1
+schema_version = 2
 id             = "maki"
 display_name   = "Maki"
 priority       = 50

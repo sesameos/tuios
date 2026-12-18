@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Sourced, not run: sets up a go command to build against the libghostty-vt
 # that scripts/ghostty-lib.sh built in $ghostty_native (its native folder),
 # for the checkout at $ghostty_root.
@@ -16,6 +17,8 @@
 # It also exports TUIOS_GHOSTTY_VT_PIN, the pinned version, which the vt tests
 # (TestGhosttyLinksThePinnedLibrary in cmd/tuios) and install.sh hold the linked library to.
 
+: "${ghostty_root:?set ghostty_root to the tuios checkout before sourcing ghostty-env.sh}"
+: "${ghostty_native:?set ghostty_native to the libghostty-vt native folder before sourcing ghostty-env.sh}"
 TUIOS_GHOSTTY_VT_PIN=$(sed -n 's/^GHOSTTY_VT_VERSION=//p' "$ghostty_root/scripts/ghostty-lib.sh")
 ghostty_native=$(cd "$ghostty_native" && pwd)
 PKG_CONFIG_PATH=$ghostty_native/pkgconfig

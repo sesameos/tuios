@@ -9,9 +9,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Gaurav-Gosain/tuios/internal/pathroot"
-
+	"github.com/Gaurav-Gosain/tuios/internal/confdirs"
 	"github.com/Gaurav-Gosain/tuios/internal/jsonx"
+	"github.com/Gaurav-Gosain/tuios/internal/pathroot"
+	"github.com/Gaurav-Gosain/tuios/internal/serverscope"
 	"github.com/Gaurav-Gosain/tuios/internal/winpath"
 )
 
@@ -22,6 +23,11 @@ const (
 	OriginConfig = "config"
 	// OriginTuios is a folder under the tuios plugins folder.
 	OriginTuios = "tuios"
+	// OriginShared is a folder under the plugins folder of a system or Nix
+	// configuration folder ($XDG_CONFIG_DIRS/tuios/plugins). The
+	// configuration that provides it approves a tuios plugin there
+	// (ApprovalDeclared), as it already sets every command tuios runs.
+	OriginShared = "shared"
 	// OriginHerdr is an entry of herdr's own registry, plugins.json.
 	OriginHerdr = "herdr"
 	// OriginManaged is a plugin tuios plugins install put in the lock file.
@@ -33,8 +39,14 @@ const (
 // Dirs are the places Discover reads and the folders a plugin's commands
 // get for config and state.
 type Dirs struct {
-	// TuiosConfig is the folder of tuios's config.toml.
+	// TuiosConfig is tuios's writable config folder, $XDG_CONFIG_HOME/tuios:
+	// the plugins folder, plugins.lock and each plugin's config folder. A
+	// config.toml that a system or Nix configuration provides read-only
+	// leaves these writable.
 	TuiosConfig string
+	// Shared are the plugins folders of the system and Nix configuration
+	// folders, highest precedence first, read after PluginsDir.
+	Shared []string
 	// TuiosState is tuios's state folder.
 	TuiosState string
 	// TuiosData is tuios's data folder. It holds the checkouts of
@@ -46,12 +58,16 @@ type Dirs struct {
 	Extra []string
 }
 
-// DefaultDirs works out the folders from the environment. configPath is
-// tuios's config.toml.
-func DefaultDirs(configPath string, extra []string) Dirs {
+// DefaultDirs works out the folders from the environment. extra is
+// [plugins] dirs.
+func DefaultDirs(extra []string) Dirs {
+	read := confdirs.Read("plugins")
+	shared := slices.Clone(read[:len(read)-1])
+	slices.Reverse(shared)
 	return Dirs{
-		TuiosConfig: filepath.Dir(configPath),
-		TuiosState:  stateDir("tuios"),
+		TuiosConfig: filepath.Dir(confdirs.Write("plugins")),
+		Shared:      shared,
+		TuiosState:  filepath.Join(serverscope.BaseStateHome(), "tuios"),
 		TuiosData:   dataDir(),
 		HerdrConfig: HerdrConfigDir(),
 		Extra:       extra,
@@ -71,19 +87,6 @@ func HerdrConfigDir() string {
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".config", "herdr")
-}
-
-func stateDir(app string) string {
-	if d := os.Getenv("XDG_STATE_HOME"); d != "" {
-		return filepath.Join(d, app)
-	}
-	if runtime.GOOS == "windows" {
-		if d := os.Getenv("LOCALAPPDATA"); d != "" {
-			return filepath.Join(d, app)
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", app)
 }
 
 // PluginsDir is the tuios plugins folder: one plugin per folder in it.
@@ -165,7 +168,8 @@ type registryEntry struct {
 // plugin herdr runs is off in tuios until the person enables it here.
 //
 // A plugin id found in two places is listed once, from the first place in
-// this order: [plugins] dirs, the tuios plugins folder, the lock file,
+// this order: [plugins] dirs, the tuios plugins folder, the shared plugins
+// folders of the system and Nix configuration folders, the lock file,
 // herdr's registry, herdr's managed checkouts. The later copy is listed with the error
 // plugin_id_shadowed and never runs.
 //
@@ -203,7 +207,7 @@ func Discover(d Dirs, enabled []string) []Entry {
 			}
 			e.ID, e.Plugin = p.PluginID, p
 			if p.Format == FormatTuios {
-				e.Err = applyApproval(d, p, lock)
+				e.Err = applyApproval(d, p, lock, origin == OriginShared)
 			}
 			if byID[p.PluginID] {
 				e.Err = errf(ErrPluginIDShadowed, "another plugin with id %s was found first. This copy does not run", p.PluginID)
@@ -219,9 +223,15 @@ func Discover(d Dirs, enabled []string) []Entry {
 	for _, p := range d.Extra {
 		add(OriginConfig, pathroot.ExpandHome(p), nil, nil, "", nil)
 	}
-	for _, dir := range subdirs(d.PluginsDir()) {
-		if HasManifest(dir) {
-			add(OriginTuios, dir, nil, nil, "", nil)
+	for i, folder := range append([]string{d.PluginsDir()}, d.Shared...) {
+		origin := OriginTuios
+		if i > 0 {
+			origin = OriginShared
+		}
+		for _, dir := range subdirs(folder) {
+			if HasManifest(dir) {
+				add(origin, dir, nil, nil, "", nil)
+			}
 		}
 	}
 	if d.TuiosConfig != "" {

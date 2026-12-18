@@ -160,13 +160,8 @@ func TestOpaquePNGDecodesToTheSamePixels(t *testing.T) {
 	})
 }
 
-// TestOpaquePNGEncodeBudget holds the opaque route to its trade: a screenshot
-// encodes in well under the time image/png takes at BestSpeed, for a file at
-// most a tenth larger.
-func TestOpaquePNGEncodeBudget(t *testing.T) {
-	if testing.Short() {
-		t.Skip("timed")
-	}
+func screenshotRasters(tb testing.TB) (bare, framed *image.RGBA) {
+	tb.Helper()
 	bg, odd := RGB(0x1e, 0x1e, 0x2e), RGB(0x31, 0x32, 0x44)
 	g := NewGrid(120, 40, RGB(0xcd, 0xd6, 0xf4), bg)
 	for r := range g.Rows {
@@ -188,20 +183,49 @@ func TestOpaquePNGEncodeBudget(t *testing.T) {
 	raster := func(spec FrameSpec) *image.RGBA {
 		img, err := Raster(g, BuildFrame(spec, FrameInputs{}))
 		if err != nil {
-			t.Fatal(err)
+			tb.Fatal(err)
 		}
 		return img
 	}
-	bare := raster(FrameSpec{Frame: "none", Scale: 2})
-	framed := raster(FrameSpec{Frame: "window", Title: "build", Padding: 24, Radius: 10, Shadow: true, Scale: 2})
+	return raster(FrameSpec{Frame: "none", Scale: 2}),
+		raster(FrameSpec{Frame: "window", Title: "build", Padding: 24, Radius: 10, Shadow: true, Scale: 2})
+}
 
-	stdlib := func(img *image.RGBA) []byte {
-		var buf bytes.Buffer
-		if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&buf, img); err != nil {
-			t.Fatal(err)
-		}
-		return buf.Bytes()
+func encodeStdlibPNG(tb testing.TB, img *image.RGBA) []byte {
+	tb.Helper()
+	var buf bytes.Buffer
+	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&buf, img); err != nil {
+		tb.Fatal(err)
 	}
+	return buf.Bytes()
+}
+
+// BenchmarkEncodePNG and BenchmarkEncodePNGStdlib measure the opaque route
+// against image/png at BestSpeed on the same screenshot. The route is faster
+// because it writes filter 0 on every row with no filter search, into one
+// IDAT; TestOpaquePNGDecodesToTheSamePixels/route holds both.
+func BenchmarkEncodePNG(b *testing.B) {
+	bare, _ := screenshotRasters(b)
+	for b.Loop() {
+		if _, err := EncodePNG(bare); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkEncodePNGStdlib(b *testing.B) {
+	bare, _ := screenshotRasters(b)
+	for b.Loop() {
+		encodeStdlibPNG(b, bare)
+	}
+}
+
+// TestOpaquePNGEncodeBudget holds the opaque route to the size side of its
+// trade: a screenshot file at most a tenth larger than image/png's at
+// BestSpeed. Sizes do not depend on the machine; the time side is the route's
+// unfiltered rows, held by the route subtest and measured by the benchmarks.
+func TestOpaquePNGEncodeBudget(t *testing.T) {
+	bare, framed := screenshotRasters(t)
 	encode := func(img *image.RGBA) []byte {
 		out, err := EncodePNG(img)
 		if err != nil {
@@ -209,27 +233,7 @@ func TestOpaquePNGEncodeBudget(t *testing.T) {
 		}
 		return out
 	}
-	bench := func(f func(*image.RGBA) []byte) func(*testing.B) {
-		return func(b *testing.B) {
-			for b.Loop() {
-				f(bare)
-			}
-		}
-	}
-	var stdNs, encNs int64
-	for range 2 {
-		if ns := testing.Benchmark(bench(stdlib)).NsPerOp(); stdNs == 0 || ns < stdNs {
-			stdNs = ns
-		}
-		if ns := testing.Benchmark(bench(encode)).NsPerOp(); encNs == 0 || ns < encNs {
-			encNs = ns
-		}
-	}
-	t.Logf("bare %dx%d: EncodePNG %d µs, image/png BestSpeed %d µs, ratio %.2f",
-		bare.Rect.Dx(), bare.Rect.Dy(), encNs/1000, stdNs/1000, float64(encNs)/float64(stdNs))
-	if float64(encNs) > 0.7*float64(stdNs) {
-		t.Errorf("EncodePNG took %d µs, the budget is 0.7x image/png's %d µs", encNs/1000, stdNs/1000)
-	}
+	stdlib := func(img *image.RGBA) []byte { return encodeStdlibPNG(t, img) }
 
 	for _, tc := range []struct {
 		name string

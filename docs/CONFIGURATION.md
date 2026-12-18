@@ -256,7 +256,11 @@ tuios never writes a read-only file. This includes a file that Nix or
 home-manager links in from the store. When a read-only file sets the key,
 tuios writes the change to config.toml and tells you. When config.toml is
 read-only too, tuios writes the change to the last writable file that config.toml
-includes. The change must go to a file that comes after every file that sets
+includes. When there is none, and config.toml names an optional include that is
+not there yet, such as `?local.toml`, tuios makes that file and writes the
+change to it. A Nix or home-manager config.toml that ends its `include` list
+with `"?local.toml"` therefore takes every change from the settings page. The
+change must go to a file that comes after every file that sets
 the key. If there is no such file, the save fails and the message names the
 file to change. tuios cannot remove a key from a read-only file. It removes an
 array entry with a `disabled = true` entry in a writable file. When an entry
@@ -266,6 +270,35 @@ writes a `disabled = true` entry first and the new entry after it.
 `tuios config reset` writes the first-start config.toml again, with your
 `include` list, and lists the other files that still apply. When config.toml
 has an error, the reset still keeps an `include` list that it can read.
+
+## Folders a system or Nix configuration provides
+
+Themes, glyph sets, layouts, harness manifests and plugins are files in
+folders, not keys. tuios reads each kind from the `tuios` folder of every
+directory in `$XDG_CONFIG_DIRS`, then from your own config folder (the one
+that holds config.toml):
+
+| Kind | Folder under each `tuios` folder | Your folder wins on |
+|------|----------------------------------|---------------------|
+| Themes | `themes/` | the same theme id |
+| Glyph sets | `glyphs/` | the same set id |
+| Layouts | `layouts/` | the same layout name |
+| Harness manifests | `harnesses/` | the same harness id |
+| Plugins | `plugins/` | the same plugin id |
+
+`$XDG_CONFIG_DIRS` lists the most important folder first, and tuios reads it
+from the last to the first, so an earlier folder wins over a later one. A
+folder that is not there is skipped without a warning. tuios writes only to
+your own folder: `tuios import-theme`, a saved layout and `tuios plugins
+install` never write into a system folder. A Nix module can therefore ship
+themes, layouts, manifests and plugins in the store and add the store folder
+to `$XDG_CONFIG_DIRS`.
+
+`TUIOS_HARNESS_DIR` replaces your own harness folder and keeps the system ones.
+Harness manifests used to live in `~/.config/tuios/harnesses` on every
+system. On macOS and Windows, where config.toml lives elsewhere, tuios moves
+that folder beside config.toml the first time it loads manifests. When both
+folders hold manifests, it moves nothing and its log names both.
 
 ## One config on macOS and Linux
 
@@ -3387,15 +3420,23 @@ nothing here. That host sends its own.
 
 ### Secrets
 
-Give each token in one of three ways. tuios uses the first one that is set.
+Give each token in exactly one of three ways. Two of them set is an error:
+tuios names the key and sends nothing through that provider until one is
+left.
 
 - `token = "..."` in config.toml.
 - `token_env = "NAME"`: an environment variable of the daemon. The daemon
   keeps the environment of the shell that started it.
-- `token_file = "PATH"`: a file that only you can read (mode 600 or 400).
+- `token_file = "PATH"`: a file that only you can read (mode 600 or 400). A
+  file in the Nix store is readable by every user, so it is refused: point
+  `token_file` at a secret a tool such as sops-nix or agenix places outside
+  the store.
 
 Pushover uses `user`, `user_env` and `user_file` for the user key in the
-same way. tuios reads the value each time it sends, so a new token in the
+same way. On a public ntfy server the topic in the address is the secret, so
+`[notify.ntfy]` takes `url`, `url_env` or `url_file` in the same way, and a
+configuration in a readable place, such as a Nix store, can keep the topic
+out of it. tuios reads the value each time it sends, so a new token in the
 file applies at once.
 
 tuios sends each notification itself and needs no other program. It uses
@@ -3698,6 +3739,33 @@ the agents that start after it. `tuios set-config agents.name_hint off`
 sets it in a running session and writes `config.toml`. The settings page has this option on the Behavior
 tab, as "Agents name their panes".
 
+## The hook socket tool
+
+The hook commands that `tuios integration install` writes can send each event
+straight to the daemon's socket through `nc` or `socat`, so a hook reports
+without starting tuios. Without such a tool, each event starts
+`tuios agent-hook`, which reports the same state. `hook_socket` in `[agents]`
+chooses the tool:
+
+```toml
+[agents]
+hook_socket = "auto"   # auto (default), none, nc, socat, or an absolute path to nc or socat
+```
+
+`auto` takes `nc`, then `socat`, from `PATH`, and only a tool that keeps the
+connection open after its input ends and waits for the daemon's answer. Some
+builds of `nc` close at the end of their input and are not taken. `none`
+starts tuios for each event. `nc` or `socat` runs the tool from the `PATH`
+the harness gives its hooks. An absolute path runs that file, whatever `PATH`
+holds. `tuios integration install --socket` takes the same values, and wins
+over `hook_socket` for that install.
+
+`tuios integration status` judges the installed hooks by the same choice, so
+hooks written with another tool read as out of date. Hooks that name a tool by
+absolute path are judged by running that tool: they read as current where it
+passes the check. The value names a program the host runs, so the settings
+page does not show it and a look cannot set it.
+
 ## The agent list
 
 On a screen 80 columns or wider, the agents view (`ctrl+b i`) shows the list
@@ -3785,11 +3853,16 @@ enabled = ["example.notes"]          # the ids of the plugins that run
 dirs = ["~/src/my-herdr-plugin"]     # more plugin folders, or manifests
 ```
 
-tuios also finds plugins in `$XDG_CONFIG_HOME/tuios/plugins/<folder>/`, in
-`plugins.lock`, and in herdr's own `plugins.json` and managed checkouts. To
+tuios also finds plugins in `plugins/<folder>/` of your config folder, then in
+`tuios/plugins/<folder>/` of each `$XDG_CONFIG_DIRS` folder (see [Folders a
+system or Nix configuration provides](#folders-a-system-or-nix-configuration-provides)),
+in `plugins.lock`, and in herdr's own `plugins.json` and managed checkouts. To
 find a plugin runs nothing. A plugin runs only when its id is in `enabled`.
 
-`tuios plugins install SOURCE` writes `plugins.lock` beside `config.toml`.
+`tuios plugins install SOURCE` writes `plugins.lock` in your config folder,
+`$XDG_CONFIG_HOME/tuios`, even when `config.toml` comes from somewhere else, such
+as a read-only file a Nix module provides. Each plugin's config folder is there
+too.
 It pins each installed plugin to one commit. Keep the file with your config,
 and run `tuios plugins install` on a new machine to get the same commits.
 `tuios plugins uninstall ID` removes the plugin from the file.
@@ -5027,7 +5100,7 @@ A set's border is used only when `border_style = "glyphs"`. This keeps a set fro
 
 A set can name the marks of the agent states: `state_working`, `state_needs_input`, `state_idle`, `state_done`, `state_errored`, `state_unknown` and `state_waiting`. A mark may be one cell or two, so `state_needs_input = "✋"` is valid. A state the set leaves alone keeps the shipped mark. Of the built-in sets, only `ascii` names these marks.
 
-Save `<id>.json` in the glyphs directory. `tuios list-glyphs` prints its path.
+Save `<id>.json` in the glyphs directory. `tuios list-glyphs` prints its path, and every folder it reads sets from (see [Folders a system or Nix configuration provides](#folders-a-system-or-nix-configuration-provides)).
 
 ```json
 {
@@ -5090,7 +5163,7 @@ To pick one in the app, press <kbd>Enter</kbd> on the **Theme** row of the setti
 
 ### Custom themes
 
-Save one theme per JSON file in `~/.config/tuios/themes/`. Subdirectories are ignored.
+Save one theme per JSON file in the `themes` folder of your config folder (`~/.config/tuios/themes/` on Linux). Subdirectories are ignored. tuios also reads the `tuios/themes/` folder of each `$XDG_CONFIG_DIRS` folder, and your file wins on the same id. See [Folders a system or Nix configuration provides](#folders-a-system-or-nix-configuration-provides).
 
 ```json
 {
@@ -5305,6 +5378,22 @@ These options are in the [option reference](config-options.md): [`daemon.agent_b
 These options are in the [option reference](config-options.md): [`daemon.log_level`](config-options.md#daemon.log_level), [`daemon.agent_autodetect`](config-options.md#daemon.agent_autodetect), [`daemon.agent_detect_seconds`](config-options.md#daemon.agent_detect_seconds), [`daemon.agent_stall_seconds`](config-options.md#daemon.agent_stall_seconds), [`daemon.subagent_fade_seconds`](config-options.md#daemon.subagent_fade_seconds), [`daemon.resume_agents`](config-options.md#daemon.resume_agents), [`daemon.resume_programs`](config-options.md#daemon.resume_programs), [`daemon.persist_scrollback`](config-options.md#daemon.persist_scrollback), [`daemon.persist_scrollback_lines`](config-options.md#daemon.persist_scrollback_lines), [`daemon.persist_scrollback_kb`](config-options.md#daemon.persist_scrollback_kb), [`daemon.keep_awake`](config-options.md#daemon.keep_awake), [`daemon.window_size`](config-options.md#daemon.window_size), [`daemon.client_follows_upgrade`](config-options.md#daemon.client_follows_upgrade).
 
 A change to `single_client`, `ssh_agent` or `display` in the file applies to the next attach.
+
+### The binary a restart runs
+
+```toml
+[daemon]
+binary = "/run/current-system/sw/bin/tuios"
+```
+
+`binary` names the tuios that `tuios restart-server` and `tuios daemon upgrade`
+run, and that a service unit, `tuios pair`, the macOS daemon app and a Rex or
+terminal program resume name. A Nix module sets it to the path it manages, so
+every one of them runs the same build after a rebuild. It must be an absolute
+path to a file. A relative, missing or folder path is an error, not a fall back
+to the tuios on `PATH`. Without it, tuios uses the tuios on `PATH` when that is
+the running file, and the running file otherwise. It is read from the file
+only: `tuios set-config` cannot change it.
 
 ### Daemon timings
 
@@ -5662,6 +5751,20 @@ integration = "off"   # default: "auto"
 
 The change applies to new panes. `tuios new-window --shell-integration off` chooses for one pane, and `tuios doctor shell` shows which panes send marks. A pane that runs `ssh`, or a window on another machine, gets no marks from TUIOS: add the lines `tuios doctor shell` prints to the rc file there.
 
+TUIOS knows bash and zsh by the file name of the shell. A shell under another name, such as a wrapper a Nix configuration builds, gets no marks until `kind` says which shell it is:
+
+```toml
+[shell]
+kind = "bash"   # or "zsh"; default: "auto", by the name
+```
+
+TUIOS writes its scripts under `$XDG_STATE_HOME/tuios/shell-integration` the first time a pane needs them. A system or Nix configuration can provide them instead: `tuios shell-integration write DIR` fills a folder at build time, and `integration_dir` names it. TUIOS then reads the scripts from there and writes nothing. The folder must be an absolute path and hold the scripts of the tuios that reads it; a folder that is not, or that holds another build's scripts, turns the marks off for new panes, and the daemon log says why. Only the file sets `integration_dir`: it names scripts every new shell reads.
+
+```toml
+[shell]
+integration_dir = "/nix/store/…-tuios-…/share/tuios/shell-integration"
+```
+
 ## The `[scratch]` table
 
 `[scratch]` sets the size of the scratch terminal that <kbd>Ctrl</kbd>+<kbd>B</kbd> <kbd>g</kbd> shows in a popup. See [Scratch terminal](https://tuios.dev/docs/sessions#scratch-terminal).
@@ -5995,6 +6098,31 @@ These options are in the [option reference](config-options.md): [`agents.approva
 After turning on `approvals.enabled`, run `tuios integration install` for that harness again, so its hook is the version that waits. The grants are `read`, `write`, `fan`, `respond`, `files` and `admin`. See [What a pane may do](AGENT_STATE.md#what-a-pane-may-do).
 
 A change to `[agents.permissions]` that gives panes less applies at once. A change that gives more, such as `strict` to `open`, waits. Run `tuios config apply` from a terminal outside TUIOS, or restart the daemon. See [Changes that wait](https://tuios.dev/docs/agents#changes-that-wait).
+
+### Integrations a configuration declares
+
+`tuios integration install` writes hooks, the MCP server entry, the status line
+and the skill stub into a harness's own files. A Nix module puts the same
+entries somewhere else, where the harness also loads them: a settings file of
+its own, a plugin's `.mcp.json`, a skills catalog. `[agents.integrations.NAME]`
+names those places, so `tuios integration status` and `tuios doctor agents`
+judge them:
+
+```toml
+[agents.integrations.claude-code]
+config_dir = "/nix/store/…-claude-config"       # replaces CLAUDE_CONFIG_DIR, CODEX_HOME, …
+settings = ["/nix/store/…/settings.json"]        # files with the hook entries and status line
+mcp = ["/nix/store/…/plugin/.mcp.json"]          # files with the tuios MCP server
+skills = ["/nix/store/…/skills"]                 # folders holding tuios/SKILL.md
+plugins = ["/nix/store/…/plugins/tuios"]         # plugin folders, for a plugin harness
+```
+
+`NAME` is a harness id or alias, such as `claude-code` or `claude`. Every path
+must be absolute. A path that starts with `~` or is relative is ignored, so a
+declaration means the same file for every user and folder. An integration found
+in a declared file reads as installed and current, and status says the
+configuration that declares it brings it up to date, not `tuios integration
+install`.
 
 ## The `[notify]` table
 

@@ -10,7 +10,7 @@
 # the agent is back at its prompt do not count as working, so herdr's
 # background_tasks_working rule is gone and none ships here.
 
-schema_version = 1
+schema_version = 2
 id             = "antigravity"
 display_name   = "Antigravity"
 aliases        = ["antigravity-cli", "agy"]
@@ -138,5 +138,5 @@ glob         = "*/.system_generated/logs/transcript_full.jsonl"
 session_file = "{session_id}/.system_generated/logs/transcript_full.jsonl"
 
 [resume]
-argv   = ["agy", "--conversation", "{session_id}"]
+args   = ["--conversation", "{session_id}"]
 source = "herdr src/agent_resume.rs; not measured"

@@ -27,7 +27,7 @@ func TestResumeArgvBuildsTheCommand(t *testing.T) {
 		{"qoder", []string{"qodercli", "--resume", "3f2a-9c"}},
 		{"vibe", []string{"vibe", "--resume", "3f2a-9c"}},
 	} {
-		got, err := r.ResumeArgv(tc.harness, "3f2a-9c", nil)
+		got, err := r.ResumeArgv(tc.harness, "3f2a-9c", Launched{})
 		if err != nil || !slices.Equal(got, tc.want) {
 			t.Errorf("%s: ResumeArgv = %q, %v; want %q", tc.harness, got, err, tc.want)
 		}
@@ -38,10 +38,10 @@ func TestResumeArgvBuildsTheCommand(t *testing.T) {
 	if r.CanResume("aider") {
 		t.Error("aider has no resume command and CanResume says it does")
 	}
-	if _, err := r.ResumeArgv("aider", "x", nil); !errors.Is(err, ErrNoResume) {
+	if _, err := r.ResumeArgv("aider", "x", Launched{}); !errors.Is(err, ErrNoResume) {
 		t.Errorf("a harness without [resume] built a command: %v", err)
 	}
-	if _, err := r.ResumeArgv("no-such-harness", "x", nil); !errors.Is(err, ErrNoResume) {
+	if _, err := r.ResumeArgv("no-such-harness", "x", Launched{}); !errors.Is(err, ErrNoResume) {
 		t.Errorf("an unknown harness built a command: %v", err)
 	}
 }
@@ -78,7 +78,7 @@ func TestResumeRefusesAnIdAShellWouldRead(t *testing.T) {
 		if ValidResumeSessionID(id) {
 			t.Errorf("ValidResumeSessionID(%q) = true", id)
 		}
-		if argv, err := r.ResumeArgv("claude-code", id, nil); !errors.Is(err, ErrBadResumeID) {
+		if argv, err := r.ResumeArgv("claude-code", id, Launched{}); !errors.Is(err, ErrBadResumeID) {
 			t.Errorf("ResumeArgv(claude-code, %q) = %q, %v; want ErrBadResumeID", id, argv, err)
 		}
 	}
@@ -110,17 +110,17 @@ func TestResumeKeepsOnlyListedFlags(t *testing.T) {
 		"--", "--model", "sonnet",
 	}
 	want := []string{"--permission-mode", "plan", "--model", "opus", "--dangerously-skip-permissions"}
-	if got := r.KeptFlags("claude-code", started); !slices.Equal(got, want) {
-		t.Fatalf("KeptFlags = %q, want %q", got, want)
+	if got := r.LaunchedFrom("claude-code", started).Flags; !slices.Equal(got, want) {
+		t.Fatalf("LaunchedFrom flags = %q, want %q", got, want)
 	}
-	argv, err := r.ResumeArgv("claude-code", "3f2a-9c", started)
+	argv, err := r.ResumeArgv("claude-code", "3f2a-9c", Launched{Flags: started})
 	if err != nil || !slices.Equal(argv, append([]string{"claude", "--resume", "3f2a-9c"}, want...)) {
 		t.Fatalf("ResumeArgv = %q, %v", argv, err)
 	}
-	if got := r.KeptFlags("pi", started); !slices.Equal(got, []string{"--model", "opus"}) {
-		t.Fatalf("pi KeptFlags = %q", got)
+	if got := r.LaunchedFrom("pi", started).Flags; !slices.Equal(got, []string{"--model", "opus"}) {
+		t.Fatalf("pi flags = %q", got)
 	}
-	if got := r.KeptFlags("aider", started); got != nil {
+	if got := r.LaunchedFrom("aider", started).Flags; got != nil {
 		t.Fatalf("a harness with no list kept %q", got)
 	}
 	if got := r.RiskyFlags("claude-code", argv); !slices.Equal(got, []string{"--dangerously-skip-permissions"}) {
@@ -137,7 +137,7 @@ func TestResumeKeepsOnlyListedFlags(t *testing.T) {
 		{"codex", []string{"codex", "--sandbox", "workspace-write", "-a", "on-request"}, nil},
 		{"copilot", []string{"copilot", "--mode", "autopilot", "--allow-all-paths", "--model", "x"}, []string{"--mode autopilot", "--allow-all-paths"}},
 	} {
-		argv, err := r.ResumeArgv(tc.harness, "id-1", tc.started)
+		argv, err := r.ResumeArgv(tc.harness, "id-1", Launched{Flags: tc.started})
 		if got := r.RiskyFlags(tc.harness, argv); err != nil || !slices.Equal(got, tc.want) {
 			t.Errorf("%s %q: RiskyFlags = %q, %v; want %q", tc.harness, tc.started, got, err, tc.want)
 		}

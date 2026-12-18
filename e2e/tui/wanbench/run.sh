@@ -72,7 +72,7 @@ sleep 0.2
 "$OUT/wanbench" link -ns "$NS" -delay "$DELAY" -jitter "$JITTER" -loss "$LOSS" -rate "$RATE" -outage 10s -stats /tmp/link.json ${NOUDP:+-no-udp} &
 LINK=$!
 sleep 1
-FAR="nsenter --net=$NS"
+FAR=(nsenter "--net=$NS")
 
 base_env() {
 	local b=$1
@@ -117,14 +117,14 @@ Host 10.9.0.2
   ControlMaster no
   LogLevel ERROR
 EOF
-$FAR /usr/bin/sshd -D -e -f "$D/sshd_config" 2>"$D/sshd.log" &
+"${FAR[@]}" /usr/bin/sshd -D -e -f "$D/sshd_config" 2>"$D/sshd.log" &
 
-$FAR env "${RENV[@]}" "$TUIOS" new base --detach --cwd "$R/HOME" >/dev/null
-$FAR env "${RENV[@]}" "$TUIOS" server --listen 10.9.0.2:7878 >"$D/server.log" 2>&1 &
+"${FAR[@]}" env "${RENV[@]}" "$TUIOS" new base --detach --cwd "$R/HOME" >/dev/null
+"${FAR[@]}" env "${RENV[@]}" "$TUIOS" server --listen 10.9.0.2:7878 >"$D/server.log" 2>&1 &
 for _ in $(seq 100); do [ -s "$R/XDG_STATE_HOME/tuios/trp/server.json" ] && break; sleep 0.1; done
 PIN=$(sed -n 's/.*"pin": *"\([^"]*\)".*/\1/p' "$R/XDG_STATE_HOME/tuios/trp/server.json")
 if [ -n "${ET:-}" ]; then
-	$FAR "$ET/etserver" --port 2022 --bindip 10.9.0.2 --serverfifo "$D/et.fifo" --logdir "$D/etlog" >"$D/etserver.log" 2>&1 &
+	"${FAR[@]}" "$ET/etserver" --port 2022 --bindip 10.9.0.2 --serverfifo "$D/et.fifo" --logdir "$D/etlog" >"$D/etserver.log" 2>&1 &
 fi
 
 REMOTE="env TERM=xterm-256color ${RENV[*]} $TUIOS attach"
@@ -172,7 +172,7 @@ run() {
 # daemon to the host reported up, and none is the same start with no host.
 # list is one 'tuios ls --all-hosts' with the link up.
 hosts_bench() {
-	local cfg="$C/XDG_CONFIG_HOME/tuios/config.toml" sshw="$D/ssh-link.sh" via i t0 t1 ok out
+	local cfg="$C/XDG_CONFIG_HOME/tuios/config.toml" sshw="$D/ssh-link.sh" via t0 ok out
 	printf '#!/bin/sh\nexec ssh -F %s "$@"\n' "$D/ssh_config" >"$sshw"
 	chmod +x "$sshw"
 	mkdir -p "$(dirname "$cfg")" "$C/XDG_STATE_HOME/tuios/trp"
@@ -185,7 +185,7 @@ hosts_bench() {
 		else
 			printf '[hosts.far]\naddr = "10.9.0.2"\ncommand = "env %s %s"\ntransport = "%s"\n' "${RENV[*]}" "$TUIOS" "$via" >"$cfg"
 		fi
-		for i in 1 2 3 4 5; do
+		for _ in 1 2 3 4 5; do
 			near kill-session hb >/dev/null 2>&1 || true
 			near kill-server >/dev/null 2>&1 || true
 			t0=$(date +%s%N)
@@ -199,7 +199,7 @@ hosts_bench() {
 			echo "open $via $(ms "$t0")" >>"$D/hosts.txt"
 		done
 		[ "$via" = none ] && continue
-		for i in $(seq 10); do
+		for _ in $(seq 10); do
 			t0=$(date +%s%N)
 			out=$(near ls --all-hosts 2>&1)
 			echo "list $via $(ms "$t0")" >>"$D/hosts.txt"
@@ -233,7 +233,10 @@ run ssh "$D/ssh-attach.sh" @S
 if [ -n "$NOUDP" ]; then
 	echo "mosh: needs UDP, skipped" | tee -a "$D/summary.txt"
 elif command -v mosh >/dev/null && command -v mosh-server >/dev/null; then
-	run mosh mosh --ssh="$D/ssh-notty.sh" 10.9.0.2 -- $REMOTE @S
+	# REMOTE is a command line kept as one string for the heredoc and et;
+	# mosh takes it as words.
+	read -ra remote_words <<<"$REMOTE"
+	run mosh mosh --ssh="$D/ssh-notty.sh" 10.9.0.2 -- "${remote_words[@]}" @S
 else
 	echo "mosh: not installed, skipped" | tee -a "$D/summary.txt"
 fi

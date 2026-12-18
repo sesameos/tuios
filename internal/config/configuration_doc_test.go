@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -40,6 +41,54 @@ func TestConfigOptionsDocMatchesRegistry(t *testing.T) {
 	}
 	if string(got) != want {
 		t.Errorf("docs/config-options.md does not match the option registry. Run: go test ./internal/config -run TestConfigOptionsDocMatchesRegistry -update")
+	}
+}
+
+const nixOptionsFile = "../../nix/options.json"
+
+type nixOption struct {
+	Path        string   `json:"path"`
+	Type        string   `json:"type"`
+	Description string   `json:"description"`
+	Accepted    []string `json:"accepted,omitempty"`
+	Range       []int    `json:"range,omitempty"`
+}
+
+// TestNixOptionsMatchRegistry holds nix/options.json, from which the Nix
+// modules declare programs.tuios.settings as typed options, to the option
+// registry: an option added, renamed, removed or given new values fails here
+// until the file is written again with -update, so the Nix types cannot
+// drift from what tuios accepts. A string option with accepted values (and
+// not a color) becomes an enum, an int with a range a bounded int.
+func TestNixOptionsMatchRegistry(t *testing.T) {
+	var opts []nixOption
+	for _, o := range Options() {
+		n := nixOption{Path: o.Path, Type: o.Type, Description: strings.Join(strings.Fields(o.Description), " ")}
+		if o.Type == "string" && len(o.Accepted) > 0 && !o.Color {
+			n.Accepted = o.Accepted
+		}
+		if o.Type == "int" && o.Max != 0 {
+			n.Range = []int{o.Min, o.Max}
+		}
+		opts = append(opts, n)
+	}
+	data, err := json.MarshalIndent(opts, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := string(data) + "\n"
+	if *updateDocs {
+		if err := os.WriteFile(nixOptionsFile, []byte(want), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	got, err := os.ReadFile(nixOptionsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Errorf("nix/options.json does not match the option registry. Run: go test ./internal/config -run TestNixOptionsMatchRegistry -update")
 	}
 }
 
@@ -158,7 +207,7 @@ func TestConfigurationDefaultsMatch(t *testing.T) {
 var otherTOMLFile = regexp.MustCompile(`^# (\S+\.toml)$`)
 
 func tomlKeyProblems(name, data string) (problems []string, checked int) {
-	header := regexp.MustCompile(`^#?\s*\[\[?([a-z0-9_."*]+)\]\]?\s*(#.*)?$`)
+	header := regexp.MustCompile(`^#?\s*\[\[?([a-z0-9_."*-]+)\]\]?\s*(#.*)?$`)
 	key := regexp.MustCompile(`^#?\s*([a-z][a-z0-9_]*)\s*=`)
 	var table []string
 	inTOML, fenced := false, false

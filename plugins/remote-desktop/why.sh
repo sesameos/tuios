@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Runs on the Mac through ssh, as "sh -s". When the engine does not
 # answer, it prints one line that says why and what to do. When the engine
 # answers, it prints nothing.

@@ -60,9 +60,9 @@ type PreviewRun struct {
 
 var previewerCache struct {
 	sync.Mutex
-	mod  time.Time
-	at   time.Time
-	list []Previewer
+	stamp string
+	at    time.Time
+	list  []Previewer
 }
 
 // MachinePreviewers is this machine's previewers. It reads config.toml and
@@ -72,17 +72,14 @@ func MachinePreviewers() []Previewer {
 	if err != nil {
 		return nil
 	}
-	var mod time.Time
-	if fi, err := os.Stat(path); err == nil {
-		mod = fi.ModTime()
-	}
+	stamp := config.Stamp()
 	c := &previewerCache
 	c.Lock()
 	defer c.Unlock()
-	if !c.at.IsZero() && mod.Equal(c.mod) && time.Since(c.at) < previewersFor {
+	if !c.at.IsZero() && stamp == c.stamp && time.Since(c.at) < previewersFor {
 		return c.list
 	}
-	c.mod, c.at, c.list = mod, time.Now(), nil
+	c.stamp, c.at, c.list = stamp, time.Now(), nil
 	if ql, err := config.QuickLookInFile(path); err == nil {
 		for _, p := range ql.Previewers {
 			if p.Problem() == "" {
@@ -91,7 +88,7 @@ func MachinePreviewers() []Previewer {
 		}
 	}
 	if pc, err := config.PluginsInFile(path); err == nil {
-		for _, e := range herdrplugin.Discover(herdrplugin.DefaultDirs(path, pc.Dirs), pc.Enabled) {
+		for _, e := range herdrplugin.Discover(herdrplugin.DefaultDirs(pc.Dirs), pc.Enabled) {
 			if !e.Runnable() {
 				continue
 			}

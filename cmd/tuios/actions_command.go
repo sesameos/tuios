@@ -133,7 +133,7 @@ func outsideActions() []outsideAction {
 
 func outsideHarnesses() []outsideHarness {
 	out := []outsideHarness{}
-	reg, _ := harness.Load(harness.UserDir())
+	reg, _ := harness.Load(harness.Dirs()...)
 	if reg == nil {
 		return out
 	}

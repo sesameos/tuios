@@ -72,11 +72,15 @@ func rides(t *testing.T, h Host, cm string) bool {
 	return true
 }
 
+// TestSSHConfigReturnsWhenAChildHoldsThePipes: the fake ssh's child holds the
+// pipes for a day, so only sshConfigTimeout and sshConfigWaitDelay can end
+// ReadSSHConfig. The guard is far past both; a read the guard ended waited on
+// the pipes.
 func TestSSHConfigReturnsWhenAChildHoldsThePipes(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "pid")
 	path := filepath.Join(dir, "ssh")
-	body := "#!/bin/sh\nsleep 30 &\necho $! >'" + pidFile + "'\nwait\n"
+	body := "#!/bin/sh\nsleep 86400 &\necho $! >'" + pidFile + "'\nwait\n"
 	if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -90,14 +94,18 @@ func TestSSHConfigReturnsWhenAChildHoldsThePipes(t *testing.T) {
 		}
 	})
 
-	start := time.Now()
-	_, ok := ReadSSHConfig(Host{Name: "b", Addr: "b"})
-	took := time.Since(start)
-	if ok {
-		t.Errorf("a timed-out ssh -G gave an answer")
-	}
-	if limit := sshConfigTimeout + sshConfigWaitDelay + time.Second; took > limit {
-		t.Fatalf("ssh -G took %v, want at most %v", took, limit)
+	done := make(chan bool, 1)
+	go func() {
+		_, ok := ReadSSHConfig(Host{Name: "b", Addr: "b"})
+		done <- ok
+	}()
+	select {
+	case ok := <-done:
+		if ok {
+			t.Errorf("a timed-out ssh -G gave an answer")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("ReadSSHConfig was still waiting at the test's guard: it waited on the pipes the child holds")
 	}
 }
 

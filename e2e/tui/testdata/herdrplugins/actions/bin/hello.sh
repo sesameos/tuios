@@ -1,7 +1,10 @@
 #!/bin/sh
 # Records the environment herdr gives an action, then prints a line.
 d="$HERDR_PLUGIN_STATE_DIR"
-n=$(ls "$d" | grep -c '^run-' )
+n=0
+for p in "$d"/run-*; do
+	[ -e "$p" ] && n=$((n + 1))
+done
 f="$d/run-$n.env"
 {
 	echo "arg=$1"

@@ -15,6 +15,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Gaurav-Gosain/tuios/internal/chromekit"
+	"github.com/Gaurav-Gosain/tuios/internal/config"
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 	"github.com/Gaurav-Gosain/tuios/internal/jsonx"
 	"github.com/Gaurav-Gosain/tuios/internal/listnav"
@@ -198,7 +199,7 @@ func (m *OS) DaemonRestartActivate(idx int) tea.Cmd {
 }
 
 func readRestartPlan() (restartReport, error) {
-	bin, _, err := release.NewestInstalled()
+	bin, _, err := release.NewestInstalled(config.DeclaredDaemonBinary())
 	if err != nil {
 		return restartReport{}, err
 	}

@@ -236,7 +236,11 @@ func headerText(s string) string {
 }
 
 func sendNtfy(ctx context.Context, c *Client, p config.NtfyConfig, m Message) error {
-	token, err := config.ResolveSecret(p.Token, p.TokenEnv, p.TokenFile)
+	topic, err := p.TopicURL()
+	if err != nil {
+		return err
+	}
+	token, err := config.ResolveSecret("ntfy.token", p.Token, p.TokenEnv, p.TokenFile)
 	if err != nil {
 		return err
 	}
@@ -258,15 +262,15 @@ func sendNtfy(ctx context.Context, c *Client, p config.NtfyConfig, m Message) er
 	if body == "" {
 		body = m.Title
 	}
-	return c.post(ctx, p.URL, "text/plain; charset=utf-8", []byte(body), h)
+	return c.post(ctx, topic, "text/plain; charset=utf-8", []byte(body), h)
 }
 
 func sendPushover(ctx context.Context, c *Client, p config.PushoverConfig, m Message) error {
-	user, err := config.ResolveSecret(p.User, p.UserEnv, p.UserFile)
+	user, err := config.ResolveSecret("pushover.user", p.User, p.UserEnv, p.UserFile)
 	if err != nil {
 		return err
 	}
-	token, err := config.ResolveSecret(p.Token, p.TokenEnv, p.TokenFile)
+	token, err := config.ResolveSecret("pushover.token", p.Token, p.TokenEnv, p.TokenFile)
 	if err != nil {
 		return err
 	}
@@ -305,7 +309,7 @@ type WebhookBody struct {
 }
 
 func sendWebhook(ctx context.Context, c *Client, p config.WebhookConfig, m Message) error {
-	token, err := config.ResolveSecret(p.Token, p.TokenEnv, p.TokenFile)
+	token, err := config.ResolveSecret("webhook.token", p.Token, p.TokenEnv, p.TokenFile)
 	if err != nil {
 		return err
 	}

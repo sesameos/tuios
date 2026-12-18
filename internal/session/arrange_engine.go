@@ -4,16 +4,12 @@ import (
 	"cmp"
 	"errors"
 	"math"
-	"os"
 	"slices"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/Gaurav-Gosain/tuios/internal/daemonclient"
 	"github.com/Gaurav-Gosain/tuios/internal/sortx"
-
-	"github.com/adrg/xdg"
 
 	"github.com/Gaurav-Gosain/tuios/internal/config"
 	"github.com/Gaurav-Gosain/tuios/internal/jsonx"
@@ -57,11 +53,10 @@ type ArrangeLayout struct {
 }
 
 type layoutConf struct {
-	set     config.Settings
-	tiled   bool
-	layout  string
-	path    string
-	modTime time.Time
+	set    config.Settings
+	tiled  bool
+	layout string
+	stamp  string
 }
 
 var (
@@ -72,12 +67,8 @@ var (
 func loadLayoutConf() *layoutConf {
 	confMu.Lock()
 	defer confMu.Unlock()
-	path, _ := xdg.SearchConfigFile("tuios/config.toml")
-	var mod time.Time
-	if fi, err := os.Stat(path); err == nil {
-		mod = fi.ModTime()
-	}
-	if conf != nil && conf.path == path && conf.modTime.Equal(mod) {
+	stamp := config.Stamp()
+	if conf != nil && conf.stamp == stamp {
 		return conf
 	}
 	cfg, err := config.LoadUserConfig()
@@ -85,11 +76,10 @@ func loadLayoutConf() *layoutConf {
 		cfg = config.DefaultConfig()
 	}
 	conf = &layoutConf{
-		set:     config.Resolve(cfg, config.Overrides{}),
-		tiled:   cfg.Startup.Tiled,
-		layout:  cfg.Startup.Layout,
-		path:    path,
-		modTime: mod,
+		set:    config.Resolve(cfg, config.Overrides{}),
+		tiled:  cfg.Startup.Tiled,
+		layout: cfg.Startup.Layout,
+		stamp:  stamp,
 	}
 	return conf
 }

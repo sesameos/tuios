@@ -3,6 +3,8 @@ package session
 import (
 	"maps"
 	"slices"
+
+	"github.com/Gaurav-Gosain/tuios/internal/harness"
 )
 
 type lifecycleWindow struct {
@@ -25,7 +27,7 @@ type lifecycleWindow struct {
 	program                bool
 	worktree, agentSession string
 	convHarness, cwd       string
-	convFlags              []string
+	convLaunched           harness.Launched
 	link                   childLink
 	x, y, w, h             int
 	zoomed, floating       bool
@@ -94,7 +96,7 @@ func snapshotLifecycle(state *SessionState) lifecycleSnapshot {
 			worktree:      worktree,
 			agentSession:  w.AgentSessionID,
 			convHarness:   resumeHarnessOf(*w),
-			convFlags:     resumeFlagsOf(*w, resumeHarnessOf(*w)),
+			convLaunched:  resumeLaunchedOf(*w, resumeHarnessOf(*w)),
 			cwd:           w.Cwd,
 			link:          childLinkOf(w),
 			x:             w.X,

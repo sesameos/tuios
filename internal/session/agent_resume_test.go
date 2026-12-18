@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"tuios.dev/vt"
@@ -308,7 +309,9 @@ func TestAutoResumeFallsBackToAsking(t *testing.T) {
 }
 
 // TestWaitShellPromptReadiness accepts prompt marks or quiet unmarked shells,
-// never command-finished marks alone.
+// never command-finished marks alone. Each case runs in a synctest bubble, so
+// the moment of the decision is exact: a ready shell at once, and one that is
+// not at the first poll on or after the deadline.
 func TestWaitShellPromptReadiness(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -322,25 +325,29 @@ func TestWaitShellPromptReadiness(t *testing.T) {
 		{"unmarked fallback", nil, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			pty := &PTY{}
-			for _, mark := range tc.marks {
-				pty.shell.note(vt.SemanticMarker{Type: mark, ExitCode: -1}, time.Now(), markContext{})
-			}
-			pty.lastOutput.Store(time.Now().Add(-time.Second).UnixNano())
-			quiet := 20 * time.Millisecond
-			if !tc.wait && len(tc.marks) > 0 {
-				quiet = time.Hour
-			}
-			start := time.Now()
-			if got := waitShellPrompt(t.Context(), pty, start.Add(80*time.Millisecond), quiet); got != tc.want {
-				t.Errorf("ready=%v, want %v", got, tc.want)
-			}
-			if tc.wait && time.Since(start) < 80*time.Millisecond {
-				t.Error("decided before the readiness deadline")
-			}
-			if !tc.wait && time.Since(start) >= 80*time.Millisecond {
-				t.Error("waited for the deadline instead of readiness")
-			}
+			synctest.Test(t, func(t *testing.T) {
+				pty := &PTY{}
+				for _, mark := range tc.marks {
+					pty.shell.note(vt.SemanticMarker{Type: mark, ExitCode: -1}, time.Now(), markContext{})
+				}
+				pty.lastOutput.Store(time.Now().Add(-time.Second).UnixNano())
+				quiet := 20 * time.Millisecond
+				if !tc.wait && len(tc.marks) > 0 {
+					quiet = time.Hour
+				}
+				const wait = 80 * time.Millisecond
+				start := time.Now()
+				if got := waitShellPrompt(t.Context(), pty, start.Add(wait), quiet); got != tc.want {
+					t.Errorf("ready=%v, want %v", got, tc.want)
+				}
+				want := time.Duration(0)
+				if tc.wait {
+					want = (wait + resumePromptPoll - 1) / resumePromptPoll * resumePromptPoll
+				}
+				if took := time.Since(start); took != want {
+					t.Errorf("decided after %v, want %v", took, want)
+				}
+			})
 		})
 	}
 	ctx, cancel := context.WithCancel(t.Context())

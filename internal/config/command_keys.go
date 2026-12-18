@@ -314,11 +314,7 @@ func validatePluginActionKeys(cfg *UserConfig, result *ValidationResult) {
 			continue
 		}
 		if !loaded {
-			path, err := GetConfigPath()
-			if err != nil {
-				return
-			}
-			entries = herdrplugin.Discover(herdrplugin.DefaultDirs(path, cfg.Plugins.Dirs), cfg.Plugins.Enabled)
+			entries = herdrplugin.Discover(herdrplugin.DefaultDirs(cfg.Plugins.Dirs), cfg.Plugins.Enabled)
 			loaded = true
 		}
 		if len(herdrplugin.FindAction(entries, id)) == 0 {

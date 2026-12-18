@@ -182,6 +182,7 @@ func IsLookKey(path string) bool {
 }
 
 var hostReaching = map[string]bool{
+	"agents.hook_socket":                true,
 	"appearance.link_opener":            true,
 	"appearance.preferred_shell":        true,
 	"appearance.selection.copy_command": true,
@@ -190,6 +191,7 @@ var hostReaching = map[string]bool{
 	"appearance.sidebar.file_delete":    true,
 	"shell.integration":                 true,
 	"shell.login":                       true,
+	"shell.kind":                        true,
 }
 
 // ReachesHost reports whether the option at path runs a program, names a file

@@ -33,9 +33,13 @@ and every `tmux` call from that shell goes to the shim.
 
 `tuios tmux-shim [--log FILE] [--log-all] [-- command [args...]]`:
 
-- puts a link named `tmux`, pointing at the tuios binary, first on PATH. The
-  link lives in `tmux/bin/` beside the daemon socket
-  (`$XDG_RUNTIME_DIR/tuios/tmux/bin`, or `/tmp/tuios-UID/tmux/bin`);
+- puts a link named `tmux` first on PATH. The link lives in `tmux/bin/`
+  beside the daemon socket (`$XDG_RUNTIME_DIR/tuios/tmux/bin`, or
+  `/tmp/tuios-UID/tmux/bin`). It points at the name tuios gives itself for a
+  later command: `[daemon] binary` when the config sets it, else the wrapper
+  that started tuios when one names itself (`TUIOS_WRAPPER`, as the Nix
+  flake's wrapper does, so the shim keeps its settings), else the `tuios` on
+  PATH when it is this binary, else the binary itself;
 - sets `TMUX` to name the shim as the tmux server, and `TMUX_PANE` to the
   pane you ran it in;
 - runs the command with that environment.

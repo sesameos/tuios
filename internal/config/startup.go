@@ -1,10 +1,6 @@
 package config
 
-import (
-	"strconv"
-
-	"github.com/adrg/xdg"
-)
+import "strconv"
 
 // EffectiveDefault returns the value an option has when the user has not set
 // it, for the config that applies on this machine.
@@ -17,8 +13,8 @@ func EffectiveDefault(opt Option) string {
 	if opt.Path != "startup.tiled" && opt.Path != "startup.daemon" {
 		return opt.Default
 	}
-	path, err := xdg.SearchConfigFile("tuios/config.toml")
-	if err != nil {
+	path, ok := ExistingConfigPath()
+	if !ok {
 		return opt.Default
 	}
 	data, err := ReadConfigFile(path)

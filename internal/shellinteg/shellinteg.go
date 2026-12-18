@@ -25,6 +25,12 @@
 // the hash of their content, and checked against it the first time a
 // process uses them. A new tuios with different scripts writes a new folder,
 // so a daemon that still runs an older tuios keeps the files it reads.
+//
+// A configuration can provide the folder instead ([shell] integration_dir),
+// such as a Nix store path that tuios shell-integration write filled at build
+// time. Nothing is written then; the folder is checked against this build's
+// scripts, and one that does not match turns the integration off rather than
+// falling back to the state folder.
 package shellinteg
 
 import (
@@ -75,13 +81,27 @@ var files = []file{
 	{"zsh/tuios.zsh", zshScript},
 }
 
+// Options is what a configuration declares about the shells tuios sets up.
+type Options struct {
+	// Kind is "bash" or "zsh" for a shell whose file name does not say which
+	// it is, such as a wrapper. Empty goes by the name.
+	Kind string
+	// Dir is a folder that already holds this build's scripts, an absolute
+	// path. Empty writes them under the state folder.
+	Dir string
+}
+
 // Shell names the shell a program path runs, for the shells tuios sets up:
-// "bash", "zsh", or "" for any other. It goes by the name alone. /bin/sh is
-// not bash here even where it links to bash, because bash started as sh runs
-// in POSIX mode and reads none of this.
-func Shell(path string) string {
+// "bash", "zsh", or "" for any other. A declared kind wins; otherwise it goes
+// by the name alone. /bin/sh is not bash here even where it links to bash,
+// because bash started as sh runs in POSIX mode and reads none of this.
+func Shell(path, kind string) string {
 	if runtime.GOOS == "windows" {
 		return ""
+	}
+	switch kind {
+	case "bash", "zsh":
+		return kind
 	}
 	switch name := strings.TrimPrefix(filepath.Base(path), "-"); name {
 	case "bash", "zsh":
@@ -102,20 +122,22 @@ func MarksItself(path string) bool {
 
 // Setup returns the arguments to start shell with and its environment, built
 // on env, so that the shell marks its prompts. ok is false for a shell this
-// package does not set up, or when the files cannot be written, and the shell
-// then starts as it is. env is not changed.
-func Setup(shell string, env []string) (args, out []string, ok bool) {
-	kind := Shell(shell)
+// package does not set up, and the shell then starts as it is. err is set,
+// with ok false, when the scripts are not there to read: the state folder
+// cannot be written, or a declared folder is not absolute or holds other
+// scripts. env is not changed.
+func Setup(shell string, env []string, opts Options) (args, out []string, ok bool, err error) {
+	kind := Shell(shell, opts.Kind)
 	if kind == "" {
-		return nil, nil, false
+		return nil, nil, false, nil
 	}
-	dir, err := Dir()
+	dir, err := Dir(opts.Dir)
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, false, err
 	}
 	switch kind {
 	case "bash":
-		return []string{"--rcfile", filepath.Join(dir, "bash", "tuios.bash")}, slices.Clone(env), true
+		return []string{"--rcfile", filepath.Join(dir, "bash", "tuios.bash")}, slices.Clone(env), true, nil
 	case "zsh":
 		out = make([]string, 0, len(env)+2)
 		for _, kv := range env {
@@ -128,9 +150,9 @@ func Setup(shell string, env []string) (args, out []string, ok bool) {
 				out = append(out, kv)
 			}
 		}
-		return nil, append(out, "ZDOTDIR="+filepath.Join(dir, "zsh")), true
+		return nil, append(out, "ZDOTDIR="+filepath.Join(dir, "zsh")), true, nil
 	}
-	return nil, nil, false
+	return nil, nil, false, nil
 }
 
 var (
@@ -152,11 +174,16 @@ func Root() string {
 	return filepath.Join(xdg.StateHome, "tuios", "shell-integration")
 }
 
-// Dir returns the folder that holds this build's scripts, and writes them the
-// first time a process asks or when they are gone. A file that is there with
+// Dir returns the folder that holds this build's scripts. With declared set it
+// is that folder, which must be absolute and hold this build's scripts
+// exactly; nothing is written there. Otherwise it is the state folder, written
+// the first time a process asks or when the files are gone. A file there with
 // other content, from a crash part way or a hand edit, is written again.
 // After the first check a call costs one stat.
-func Dir() (string, error) {
+func Dir(declared string) (string, error) {
+	if declared != "" {
+		return checkDeclared(declared)
+	}
 	installMu.Lock()
 	defer installMu.Unlock()
 	dir := filepath.Join(Root(), version)
@@ -171,6 +198,34 @@ func Dir() (string, error) {
 	}
 	installed = dir
 	return dir, nil
+}
+
+func checkDeclared(dir string) (string, error) {
+	if !filepath.IsAbs(dir) {
+		return "", errfmt.Errorf("[shell] integration_dir %q is not an absolute path", dir)
+	}
+	dir = filepath.Clean(dir)
+	for _, f := range files {
+		path := filepath.Join(dir, f.rel)
+		got, err := os.ReadFile(path)
+		if err != nil {
+			return "", errfmt.Errorf("[shell] integration_dir: %w", err)
+		}
+		if !bytes.Equal(got, f.data) {
+			return "", errfmt.Errorf("[shell] integration_dir: %s is not this tuios build's script (tuios shell-integration write fills the folder)", path)
+		}
+	}
+	return dir, nil
+}
+
+// Write puts this build's scripts in dir, in the layout Dir reads, for a
+// configuration to name as [shell] integration_dir. Files already there with
+// the same content are left alone.
+func Write(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return errfmt.Errorf("the shell integration folder %q is not an absolute path", dir)
+	}
+	return install(filepath.Clean(dir))
 }
 
 func install(dir string) error {
@@ -203,12 +258,16 @@ func install(dir string) error {
 //   - Any other shell gets a leading - in argv[0], the login convention
 //     every Unix shell reads: sh, dash, ksh, tcsh.
 //
-// On Windows a shell has no login mode, and cmd is left as it is.
-func Login(cmd *exec.Cmd) {
+// On Windows a shell has no login mode, and cmd is left as it is. A declared
+// kind names the shell as Shell does.
+func Login(cmd *exec.Cmd, kind string) {
 	if runtime.GOOS == "windows" || len(cmd.Args) == 0 {
 		return
 	}
 	name := strings.TrimPrefix(filepath.Base(cmd.Path), "-")
+	if k := Shell(cmd.Path, kind); k != "" {
+		name = k
+	}
 	switch name {
 	case "zsh", "fish", "nu":
 		cmd.Args = slices.Insert(cmd.Args, 1, "-l")

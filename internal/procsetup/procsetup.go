@@ -101,7 +101,7 @@ func Plugins() ([]herdrplugin.Entry, string, error) {
 	if err != nil {
 		return nil, path, err
 	}
-	return herdrplugin.Discover(herdrplugin.DefaultDirs(path, cfg.Dirs), cfg.Enabled), path, nil
+	return herdrplugin.Discover(herdrplugin.DefaultDirs(cfg.Dirs), cfg.Enabled), path, nil
 }
 
 // ThemeFiles lists the theme files of the enabled plugins that may run, for

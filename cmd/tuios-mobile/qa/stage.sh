@@ -17,6 +17,8 @@
 #  5. Phone again: the same session is open.
 #
 # Each file in qa/mutants/stage-*.patch is a bug it must catch.
+# The checks are eval'd strings, which name the helpers they call.
+# shellcheck disable=SC2016,SC2329
 set -euo pipefail
 
 serial=${ANDROID_SERIAL:-}

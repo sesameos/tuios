@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -601,10 +602,14 @@ func quickLookMatch(line, q string) bool {
 	return strings.Contains(line, q)
 }
 
+var quickLookLightMeasured atomic.Uint64
+
 func quickLookLightMatches(c *ckCanvas, pal chromekit.Palette, q, line string, x, y, width, xOff int) {
 	if q == "" {
 		return
 	}
+	measured := 0
+	defer func() { quickLookLightMeasured.Add(uint64(measured)) }()
 	hay := line
 	if quickLookFold(q) {
 		hay = strings.ToLower(line)
@@ -633,12 +638,16 @@ func quickLookLightMatches(c *ckCanvas, pal chromekit.Palette, q, line string, x
 				}
 				p += len(g)
 				w += gw
+				measured += len(g)
 			}
 			col = w + ansi.StringWidth(line[p:i]) - xOff
+			measured += i - p
 		} else {
 			col = ansi.StringWidth(line[:i]) - xOff
+			measured += i
 		}
 		cols := ansi.StringWidth(line[i:end])
+		measured += end - i
 		if col >= width {
 			return
 		}

@@ -1,5 +1,10 @@
 { pkgs, ... }:
 
+let
+  canRun = pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform;
+  shellIntegrationDir = "share/tuios/shell-integration";
+  rexLua = "share/tuios/rex/tuios.lua";
+in
 pkgs.buildGo127Module rec {
   pname = "tuios";
   # The version is the newest docs/release-notes/vX.Y.Z.md in the tree. Each
@@ -35,14 +40,30 @@ pkgs.buildGo127Module rec {
   # branch names.
   nativeCheckInputs = [ pkgs.git ];
 
-  nativeBuildInputs = [ pkgs.installShellFiles ];
+  nativeBuildInputs = [
+    pkgs.installShellFiles
+    pkgs.jq
+  ];
 
-  postInstall = pkgs.lib.optionalString (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
+  # The shell integration scripts and Rex's tuios.lua are written by the
+  # binary that judges them (tuios shell-integration write, tuios integration
+  # render rex), so they are always this build's; lib.configure names them as
+  # [shell] integration_dir and [rex] lua. jq -j writes the rendered text
+  # exactly, with no newline of its own. A cross build cannot run the binary,
+  # so it has neither and claims neither.
+  postInstall = pkgs.lib.optionalString canRun ''
     installShellCompletion --cmd tuios \
       --bash <($out/bin/tuios completion bash) \
       --zsh <($out/bin/tuios completion zsh) \
       --fish <($out/bin/tuios completion fish)
+    $out/bin/tuios shell-integration write "$out/${shellIntegrationDir}"
+    mkdir -p "$out/$(dirname ${rexLua})"
+    HOME="$TMPDIR" $out/bin/tuios integration render rex \
+      | jq -j '.files[] | select(.path == "tuios.lua") | .content' > "$out/${rexLua}"
+    test -s "$out/${rexLua}"
   '';
+
+  passthru = pkgs.lib.optionalAttrs canRun { inherit shellIntegrationDir rexLua; };
 
   # tuios --version reports the release rather than "dev". Release archives
   # spell the version without the v, and so does this.
@@ -61,12 +82,15 @@ pkgs.buildGo127Module rec {
   # go.work makes the app and the Go libraries in this repository (such as
   # progstatus/) one workspace, so this build uses the library folders, as CI
   # does. go mod vendor refuses a workspace, so the module derivation runs go
-  # work vendor. The e2e suite and the CI plugin leave the workspace first,
-  # so their dependencies stay out of the vendor directory and out of
-  # vendorHash.
+  # work vendor. The e2e suite and the CI plugin leave the workspace, so
+  # their dependencies stay out of the vendor directory and out of
+  # vendorHash. The smaller workspace is a file of its own that GOWORK names,
+  # so go.work stays as the repository declares it (internal/lint reads it).
   postPatch = ''
-    go work edit -dropuse=./e2e/tui
-    go work edit -dropuse=./plugins/ci
+    cp go.work package.work
+    cp go.work.sum package.work.sum
+    go work edit -dropuse=./e2e/tui -dropuse=./plugins/ci package.work
+    export GOWORK="$PWD/package.work"
   '';
   modBuildPhase = ''
     runHook preBuild
@@ -76,4 +100,13 @@ pkgs.buildGo127Module rec {
 
   # This has to be updated each time dependencies are updated.
   vendorHash = "sha256-aP5L1UCfRHGbyKXWU9Ta6A6z2oRnSRr2+zykh67Exlk=";
+
+  meta = {
+    description = "Terminal UI Operating System: a terminal window manager with a session daemon";
+    homepage = "https://github.com/Gaurav-Gosain/tuios";
+    changelog = "https://github.com/Gaurav-Gosain/tuios/blob/main/docs/release-notes/${version}.md";
+    license = pkgs.lib.licenses.mit;
+    mainProgram = "tuios";
+    platforms = pkgs.lib.platforms.linux ++ pkgs.lib.platforms.darwin;
+  };
 }

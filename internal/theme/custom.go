@@ -1,7 +1,9 @@
 package theme
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -9,13 +11,15 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Gaurav-Gosain/tuios/internal/confdirs"
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 	"github.com/adrg/xdg"
 	tint "github.com/lrstanley/bubbletint/v2"
 )
 
-// GetThemesDir returns the path to the custom themes directory (~/.config/tuios/themes/).
-// Creates the directory if it doesn't exist.
+// GetThemesDir returns the themes directory tuios writes to
+// (~/.config/tuios/themes/), creating it if it doesn't exist. Readers use
+// ThemeDirs.
 func GetThemesDir() (string, error) {
 	keepFile, err := xdg.ConfigFile("tuios/themes/.keep")
 	if err != nil {
@@ -24,29 +28,32 @@ func GetThemesDir() (string, error) {
 	return filepath.Dir(keepFile), nil
 }
 
+// ThemesWriteDir is the directory GetThemesDir returns, without creating it.
+func ThemesWriteDir() string { return confdirs.Write("themes") }
+
+// ThemeDirs are the directories themes load from, lowest precedence first:
+// the system and Nix configuration folders, then the person's own. A theme
+// in a later directory replaces one with the same id.
+func ThemeDirs() []string { return confdirs.Read("themes") }
+
 // ExtraFiles, when set, lists the theme files of the enabled plugins. They
 // load with the person's own themes, which win on the same id. The binary
 // sets it, since this package does not read plugins.
 var ExtraFiles func() []string
 
-// LoadCustomThemes reads all *.json files from the themes directory,
+// LoadCustomThemes reads all *.json files from the theme directories,
 // loads each as a custom theme, and registers them with bubbletint.
 // Returns the list of successfully loaded theme IDs.
 // Logs warnings for bad files but doesn't fail startup.
-func LoadCustomThemes(themesDir string) ([]string, error) {
-	loaded, problems, err := readCustomThemes(themesDir)
+func LoadCustomThemes(dirs []string) ([]string, error) {
+	loaded, problems, err := readCustomThemes(dirs)
 	for _, p := range problems {
 		log.Printf("Warning: %s", p)
 	}
 	return loaded, err
 }
 
-func readCustomThemes(themesDir string) (loaded, problems []string, err error) {
-	entries, err := os.ReadDir(themesDir)
-	if err != nil {
-		return nil, nil, errfmt.Errorf("failed to read themes directory: %w", err)
-	}
-
+func readCustomThemes(dirs []string) (loaded, problems []string, err error) {
 	files := make(map[string]*themeFile)
 	names := make(map[string]string)
 	if ExtraFiles != nil {
@@ -62,21 +69,30 @@ func readCustomThemes(themesDir string) (loaded, problems []string, err error) {
 			problems = append(problems, fmt.Sprintf("skipping the plugin theme %s: %v", path, err))
 		}
 	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
+	for _, dir := range dirs {
+		entries, rerr := os.ReadDir(dir)
+		if rerr != nil {
+			if !errors.Is(rerr, fs.ErrNotExist) {
+				problems = append(problems, fmt.Sprintf("failed to read themes directory %s: %v", dir, rerr))
+			}
 			continue
 		}
-		path := filepath.Join(themesDir, entry.Name())
-		// #nosec G304 - path is from user's config directory, reading custom themes is intentional
-		data, err := os.ReadFile(path)
-		if err == nil {
-			var f *themeFile
-			if f, err = readThemeFile(path, data); err == nil {
-				files[f.ID], names[f.ID] = f, entry.Name()
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
 				continue
 			}
+			path := filepath.Join(dir, entry.Name())
+			// #nosec G304 - path is from a themes directory of the configuration, reading custom themes is intentional
+			data, err := os.ReadFile(path)
+			if err == nil {
+				var f *themeFile
+				if f, err = readThemeFile(path, data); err == nil {
+					files[f.ID], names[f.ID] = f, entry.Name()
+					continue
+				}
+			}
+			problems = append(problems, fmt.Sprintf("skipping custom theme %s: %v", entry.Name(), err))
 		}
-		problems = append(problems, fmt.Sprintf("skipping custom theme %s: %v", entry.Name(), err))
 	}
 
 	resolved, failed := loadThemeFiles(files)
@@ -106,11 +122,7 @@ func readCustomThemes(themesDir string) (loaded, problems []string, err error) {
 // from outside the process.
 func ReloadCustomThemes() (loaded, problems []string) {
 	EnsureRegistry()
-	dir, err := GetThemesDir()
-	if err != nil {
-		return nil, []string{err.Error()}
-	}
-	loaded, problems, err = readCustomThemes(dir)
+	loaded, problems, err := readCustomThemes(ThemeDirs())
 	if err != nil {
 		problems = append(problems, err.Error())
 	}

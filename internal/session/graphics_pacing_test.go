@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -33,7 +34,7 @@ func (p *PTY) feedReads(data []byte) {
 	}
 }
 
-func holdReturns(t *testing.T, p *PTY, limit time.Duration, during func()) time.Duration {
+func holdReturns(t *testing.T, p *PTY, during func()) time.Duration {
 	t.Helper()
 	done := make(chan time.Duration, 1)
 	start := time.Now()
@@ -42,24 +43,18 @@ func holdReturns(t *testing.T, p *PTY, limit time.Duration, during func()) time.
 		done <- time.Since(start)
 	}()
 	if during != nil {
-		deadline := time.Now().Add(time.Second)
-		for !p.holding.Load() && time.Now().Before(deadline) {
-			time.Sleep(time.Millisecond)
-		}
+		synctest.Wait()
 		if !p.holding.Load() {
 			t.Fatal("the pane was never held")
 		}
 		during()
 	}
-	select {
-	case d := <-done:
-		return d
-	case <-time.After(limit):
-		t.Fatalf("the hold did not end within %s", limit)
-		return 0
-	}
+	return <-done
 }
 
+// TestPacingHoldEndsWhenTheClientLeaves and the pacing tests after it run each
+// hold in a synctest bubble, so how long a hold lasted is exact: 0, or the cap.
+// A hold nothing can end is a deadlock the bubble reports at once.
 func TestPacingHoldEndsWhenTheClientLeaves(t *testing.T) {
 	prev := maxGraphicsHold
 	maxGraphicsHold = 10 * time.Second
@@ -67,35 +62,37 @@ func TestPacingHoldEndsWhenTheClientLeaves(t *testing.T) {
 
 	for _, leave := range []string{"unsubscribe", "close", "catch up", "gap resume"} {
 		t.Run(leave, func(t *testing.T) {
-			p := pacingPTY(t)
-			ch := p.Subscribe("stuck", 0)
-			sub := p.subscriberFor("stuck")
-			p.feedReads(pacingFrame(0, 8<<10))
-			if !sub.behind() {
-				t.Fatal("a client holding an untaken frame is not behind")
-			}
-			took := holdReturns(t, p, 2*time.Second, func() {
-				switch leave {
-				case "unsubscribe":
-					p.Unsubscribe("stuck")
-				case "close":
-					p.cancel()
-				case "catch up":
-					for ch.len() > 0 {
-						takeChunk(nil, ch.take(), sub)
-						p.wakePacer()
+			synctest.Test(t, func(t *testing.T) {
+				p := pacingPTY(t)
+				ch := p.Subscribe("stuck", 0)
+				sub := p.subscriberFor("stuck")
+				p.feedReads(pacingFrame(0, 8<<10))
+				if !sub.behind() {
+					t.Fatal("a client holding an untaken frame is not behind")
+				}
+				took := holdReturns(t, p, func() {
+					switch leave {
+					case "unsubscribe":
+						p.Unsubscribe("stuck")
+					case "close":
+						p.cancel()
+					case "catch up":
+						for ch.len() > 0 {
+							takeChunk(nil, ch.take(), sub)
+							p.wakePacer()
+						}
+					case "gap resume":
+						sub.gapped.Store(true)
+						for ch.len() > 0 {
+							takeChunk(nil, ch.take(), sub)
+						}
+						p.resumeAfterGap("stuck", sub)
 					}
-				case "gap resume":
-					sub.gapped.Store(true)
-					for ch.len() > 0 {
-						takeChunk(nil, ch.take(), sub)
-					}
-					p.resumeAfterGap("stuck", sub)
+				})
+				if took != 0 {
+					t.Fatalf("the hold took %s to see the client %s, want it at once", took, leave)
 				}
 			})
-			if took > time.Second {
-				t.Fatalf("the hold took %s to see the client %s", took, leave)
-			}
 		})
 	}
 }
@@ -105,27 +102,29 @@ func TestPacingHoldIsCappedOncePerEpisode(t *testing.T) {
 	maxGraphicsHold = 50 * time.Millisecond
 	t.Cleanup(func() { maxGraphicsHold = prev })
 
-	p := pacingPTY(t)
-	ch := p.Subscribe("stuck", 0)
-	sub := p.subscriberFor("stuck")
-	p.feedReads(pacingFrame(0, 8<<10))
+	synctest.Test(t, func(t *testing.T) {
+		p := pacingPTY(t)
+		ch := p.Subscribe("stuck", 0)
+		sub := p.subscriberFor("stuck")
+		p.feedReads(pacingFrame(0, 8<<10))
 
-	if took := holdReturns(t, p, 2*time.Second, nil); took < maxGraphicsHold {
-		t.Fatalf("the first hold ended after %s, before its cap of %s with the client still behind", took, maxGraphicsHold)
-	}
-	for i := range 5 {
-		if took := holdReturns(t, p, time.Second, nil); took > 10*time.Millisecond {
-			t.Fatalf("read %d after the cap ran out was held for %s", i, took)
+		if took := holdReturns(t, p, nil); took != maxGraphicsHold {
+			t.Fatalf("the first hold ended after %s, want its cap of %s with the client still behind", took, maxGraphicsHold)
 		}
-	}
-	for ch.len() > 0 {
-		takeChunk(nil, ch.take(), sub)
-	}
-	p.holdForSlowSubscribers()
-	p.feedReads(pacingFrame(1, 8<<10))
-	if took := holdReturns(t, p, 2*time.Second, nil); took < maxGraphicsHold {
-		t.Fatalf("a new episode was held for %s, want the full cap of %s", took, maxGraphicsHold)
-	}
+		for i := range 5 {
+			if took := holdReturns(t, p, nil); took != 0 {
+				t.Fatalf("read %d after the cap ran out was held for %s", i, took)
+			}
+		}
+		for ch.len() > 0 {
+			takeChunk(nil, ch.take(), sub)
+		}
+		p.holdForSlowSubscribers()
+		p.feedReads(pacingFrame(1, 8<<10))
+		if took := holdReturns(t, p, nil); took != maxGraphicsHold {
+			t.Fatalf("a new episode was held for %s, want the full cap of %s", took, maxGraphicsHold)
+		}
+	})
 }
 
 // TestPacingHoldComesBackWhenTheTerminalTakesAFrame: a hold ran out once, and
@@ -139,20 +138,22 @@ func TestPacingHoldComesBackWhenTheTerminalTakesAFrame(t *testing.T) {
 	maxGraphicsHold = 50 * time.Millisecond
 	t.Cleanup(func() { maxGraphicsHold = prev })
 
-	p := pacingPTY(t)
-	p.Subscribe("slow", 0)
-	p.feedReads(pacingFrame(0, 8<<10))
-	if took := holdReturns(t, p, 2*time.Second, nil); took < maxGraphicsHold {
-		t.Fatalf("the first hold ended after %s, before its cap of %s", took, maxGraphicsHold)
-	}
-	if took := holdReturns(t, p, time.Second, nil); took > 10*time.Millisecond {
-		t.Fatalf("a read after the cap ran out was held for %s with no frame taken", took)
-	}
-	p.noteTerminalTook()
-	p.feedReads(pacingFrame(1, 8<<10))
-	if took := holdReturns(t, p, 2*time.Second, nil); took < maxGraphicsHold {
-		t.Fatalf("after the terminal took a frame the read was held for %s, want the cap of %s", took, maxGraphicsHold)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := pacingPTY(t)
+		p.Subscribe("slow", 0)
+		p.feedReads(pacingFrame(0, 8<<10))
+		if took := holdReturns(t, p, nil); took != maxGraphicsHold {
+			t.Fatalf("the first hold ended after %s, want its cap of %s", took, maxGraphicsHold)
+		}
+		if took := holdReturns(t, p, nil); took != 0 {
+			t.Fatalf("a read after the cap ran out was held for %s with no frame taken", took)
+		}
+		p.noteTerminalTook()
+		p.feedReads(pacingFrame(1, 8<<10))
+		if took := holdReturns(t, p, nil); took != maxGraphicsHold {
+			t.Fatalf("after the terminal took a frame the read was held for %s, want the cap of %s", took, maxGraphicsHold)
+		}
+	})
 }
 
 func TestPacingNeedsEveryPacingClientBehind(t *testing.T) {
@@ -160,28 +161,29 @@ func TestPacingNeedsEveryPacingClientBehind(t *testing.T) {
 	maxGraphicsHold = 10 * time.Second
 	t.Cleanup(func() { maxGraphicsHold = prev })
 
-	p := pacingPTY(t)
-	p.Subscribe("stuck", 0)
-	fastCh := p.Subscribe("fast", 0)
-	fast := p.subscriberFor("fast")
-	p.Subscribe("viewer", 0)
-	p.SetPacing("viewer", false)
-	p.feedReads(pacingFrame(0, 8<<10))
-	for fastCh.len() > 0 {
-		takeChunk(nil, fastCh.take(), fast)
-	}
-	if took := holdReturns(t, p, time.Second, nil); took > 10*time.Millisecond {
-		t.Fatalf("a client that keeps up did not set the pace: held %s", took)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := pacingPTY(t)
+		p.Subscribe("stuck", 0)
+		fastCh := p.Subscribe("fast", 0)
+		fast := p.subscriberFor("fast")
+		p.Subscribe("viewer", 0)
+		p.SetPacing("viewer", false)
+		p.feedReads(pacingFrame(0, 8<<10))
+		for fastCh.len() > 0 {
+			takeChunk(nil, fastCh.take(), fast)
+		}
+		if took := holdReturns(t, p, nil); took != 0 {
+			t.Fatalf("a client that keeps up did not set the pace: held %s", took)
+		}
 
-	p.Unsubscribe("fast")
-	took := holdReturns(t, p, 2*time.Second, func() { p.Unsubscribe("stuck") })
-	if took > time.Second {
-		t.Fatalf("held for %s", took)
-	}
-	if took := holdReturns(t, p, time.Second, nil); took > 10*time.Millisecond {
-		t.Fatalf("a read-only viewer held the pane for %s", took)
-	}
+		p.Unsubscribe("fast")
+		if took := holdReturns(t, p, func() { p.Unsubscribe("stuck") }); took != 0 {
+			t.Fatalf("held for %s after the last pacing client left", took)
+		}
+		if took := holdReturns(t, p, nil); took != 0 {
+			t.Fatalf("a read-only viewer held the pane for %s", took)
+		}
+	})
 }
 
 func TestPacingTextPaneIsNeverHeld(t *testing.T) {
@@ -189,16 +191,18 @@ func TestPacingTextPaneIsNeverHeld(t *testing.T) {
 	maxGraphicsHold = 10 * time.Second
 	t.Cleanup(func() { maxGraphicsHold = prev })
 
-	p := pacingPTY(t)
-	p.Subscribe("stuck", 0)
-	sub := p.subscriberFor("stuck")
-	line := []byte("\x1b[31mtext flood\x1b[0m " + string(bytes.Repeat([]byte("x"), 200)) + "\r\n")
-	for !sub.behind() {
-		p.feedReads(bytes.Repeat(line, 64))
-	}
-	if took := holdReturns(t, p, time.Second, nil); took > 10*time.Millisecond {
-		t.Fatalf("a text pane was held for %s", took)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := pacingPTY(t)
+		p.Subscribe("stuck", 0)
+		sub := p.subscriberFor("stuck")
+		line := []byte("\x1b[31mtext flood\x1b[0m " + string(bytes.Repeat([]byte("x"), 200)) + "\r\n")
+		for !sub.behind() {
+			p.feedReads(bytes.Repeat(line, 64))
+		}
+		if took := holdReturns(t, p, nil); took != 0 {
+			t.Fatalf("a text pane was held for %s", took)
+		}
+	})
 }
 
 // TestStuckClientQueueStaysBounded: a client that takes nothing while a pane

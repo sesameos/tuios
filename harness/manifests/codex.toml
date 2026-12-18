@@ -1,4 +1,4 @@
-schema_version = 1
+schema_version = 2
 id             = "codex"
 display_name   = "Codex"
 priority       = 50
@@ -266,7 +266,7 @@ images          = "path_paste"
 images_source   = "a paste that is one image path attaches it (chat_composer.rs); not measured"
 
 [resume]
-argv   = ["codex", "resume", "{session_id}"]
+args   = ["resume", "{session_id}"]
 source = "codex resume <SESSION_ID>; herdr src/agent_resume.rs"
 # codex resume takes the same options as codex itself: ResumeCommand flattens
 # TuiCli in codex-rs/cli/src/main.rs. The names are from SharedCliOptions in

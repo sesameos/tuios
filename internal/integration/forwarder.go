@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/Gaurav-Gosain/tuios/internal/childproc"
+	"github.com/Gaurav-Gosain/tuios/internal/config"
 	"github.com/Gaurav-Gosain/tuios/internal/envvars"
+	"github.com/Gaurav-Gosain/tuios/internal/lazyre"
 	"github.com/Gaurav-Gosain/tuios/internal/shquote"
 )
 
@@ -39,14 +41,54 @@ const (
 
 const forwarderMark = "TUIOS-HOOK-OK"
 
-func connector(tool string) string {
-	switch tool {
+// SocketKind is the socket tool a forwarder names: SocketNC or SocketSocat
+// for the tool by name or by an absolute path to it, "" for anything else.
+func SocketKind(tool string) string {
+	if tool == "" || (tool != filepath.Base(tool) && !filepath.IsAbs(tool)) {
+		return ""
+	}
+	switch filepath.Base(tool) {
 	case SocketNC:
-		return `nc -U -w "$w" "$TUIOS_SOCKET"`
+		return SocketNC
 	case SocketSocat:
-		return `socat -t "$w" -T "$w" - "UNIX-CONNECT:$TUIOS_SOCKET"`
+		return SocketSocat
 	}
 	return ""
+}
+
+func connector(tool string) string {
+	word := tool
+	if filepath.IsAbs(tool) {
+		word = shellWord(tool)
+	}
+	switch SocketKind(tool) {
+	case SocketNC:
+		return word + ` -U -w "$w" "$TUIOS_SOCKET"`
+	case SocketSocat:
+		return word + ` -t "$w" -T "$w" - "UNIX-CONNECT:$TUIOS_SOCKET"`
+	}
+	return ""
+}
+
+var connectorToolRe = lazyre.New(`((?:'[^']*'|[^\s'"|;&()]+)) (?:-U -w "\$w" "\$TUIOS_SOCKET"|-t "\$w" -T "\$w" - "UNIX-CONNECT:\$TUIOS_SOCKET")`)
+
+func forwarderTool(cmd string) string {
+	if !strings.HasPrefix(cmd, "sh -c ") {
+		return ""
+	}
+	words, err := splitWords(cmd)
+	if err != nil || len(words) < 3 {
+		return ""
+	}
+	m := connectorToolRe().FindStringSubmatch(words[2])
+	if m == nil {
+		return ""
+	}
+	tool := unshellWord(m[1])
+	if SocketKind(tool) == "" {
+		return ""
+	}
+	return tool
 }
 
 func commandGuard(program string) string {
@@ -143,6 +185,21 @@ func DetectHookSocket(lookPath func(string) (string, error)) string {
 		}
 	}
 	return ""
+}
+
+// ChooseHookSocket turns an [agents] hook_socket setting into the tool hook
+// commands forward through: DetectHookSocket for auto (and for a value
+// config.CheckHookSocket refuses), "" for none, and the named tool or the
+// absolute path as given otherwise.
+func ChooseHookSocket(setting string, lookPath func(string) (string, error)) string {
+	switch v := config.NormalizeHookSocket(setting); v {
+	case config.HookSocketAuto:
+		return DetectHookSocket(lookPath)
+	case config.HookSocketNone:
+		return ""
+	default:
+		return v
+	}
 }
 
 func probeSocketTool(tool string) bool {

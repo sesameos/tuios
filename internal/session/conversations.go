@@ -20,9 +20,11 @@ type Conversation struct {
 	Cwd     string `json:"cwd,omitempty"`
 	Title   string `json:"title,omitempty"`
 	Session string `json:"session,omitempty"`
-	// Flags are the kept flags of the agent's command line, which the resume
-	// command carries (resumeFlagsOf).
-	Flags []string `json:"flags,omitempty"`
+	// Program and Flags are what the resume command reuses from the agent's
+	// command line: the path it was started from, when that names the harness,
+	// and the kept flags (resumeLaunchedOf).
+	Program string   `json:"program,omitempty"`
+	Flags   []string `json:"flags,omitempty"`
 	// EndedAt is when it ended, in unix milliseconds.
 	EndedAt int64 `json:"ended_at"`
 }
@@ -58,7 +60,7 @@ func endedConversations(before lifecycleSnapshot, events []SessionEvent, moving,
 		w := &before.windows[i]
 		out = append(out, SessionEvent{Type: eventConversationEnded, Window: w.id, conversation: &Conversation{
 			Harness: w.convHarness, ID: w.agentSession, Cwd: w.cwd, Title: w.displayTitle(),
-			Session: session, Flags: w.convFlags, EndedAt: time.Now().UnixMilli(),
+			Session: session, Program: w.convLaunched.Program, Flags: w.convLaunched.Flags, EndedAt: time.Now().UnixMilli(),
 		}})
 	}
 	return out

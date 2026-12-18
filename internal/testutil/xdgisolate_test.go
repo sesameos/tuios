@@ -5,7 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/adrg/xdg"
 )
 
 var subprocessHarness = map[string]bool{
@@ -168,6 +171,22 @@ func TestRedirectCheckCatchesAnEscapedGlobal(t *testing.T) {
 	}
 }
 
+// TestSearchDirsStayInsideTheTree checks that the system search lists, which
+// xdg.SearchConfigFile and xdg.SearchDataFile walk after the user's own
+// directory, point into the throwaway tree. A machine that layers config
+// through XDG_CONFIG_DIRS, such as a Nix-built wrapper with a read-only
+// config.toml, otherwise hands that file to every test that loads config.
+func TestSearchDirsStayInsideTheTree(t *testing.T) {
+	tree := filepath.Clean(os.Getenv("HOME")) + string(filepath.Separator)
+	for name, dirs := range map[string][]string{"XDG_CONFIG_DIRS": xdg.ConfigDirs, "XDG_DATA_DIRS": xdg.DataDirs} {
+		for _, dir := range dirs {
+			if !strings.HasPrefix(filepath.Clean(dir)+string(filepath.Separator), tree) {
+				t.Errorf("%s holds %s, outside the throwaway tree %s", name, dir, tree)
+			}
+		}
+	}
+}
+
 // TestGoDirsStayOutsideTheTree checks that the Go toolchain's directories point
 // at the developer's real ones during an isolated run. Derived from the
 // redirected HOME, a test that runs the go command downloads every module into
@@ -191,28 +210,42 @@ func TestGoDirsStayOutsideTheTree(t *testing.T) {
 // test (a web session ending) is not a leak, and one that stays open is. The
 // count read 1 for a few milliseconds after the last test of cmd/tuios-web on a
 // busy machine, and failed a run that had leaked nothing.
+//
+// Each case runs in a synctest bubble, whose clock moves only when the test
+// waits, so the time settledWatchers returns at is exact.
 func TestSettledWatchersWaitsForAClose(t *testing.T) {
 	t.Run("closes soon", func(t *testing.T) {
-		closeAt := time.Now().Add(30 * time.Millisecond)
-		count := func() int {
-			if time.Now().Before(closeAt) {
-				return 4
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			closeAt := start.Add(30 * time.Millisecond)
+			count := func() int {
+				if time.Now().Before(closeAt) {
+					return 4
+				}
+				return 3
 			}
-			return 3
-		}
-		if left := settledWatchers(count, 3, 5*time.Second); left != 0 {
-			t.Errorf("left = %d, want 0: the instance closed before the wait ended", left)
-		}
+			left := settledWatchers(count, 3, 5*time.Second)
+			if took := time.Since(start); left != 0 || took != 30*time.Millisecond {
+				t.Errorf("left = %d after %v, want 0 at the close, 30ms", left, took)
+			}
+		})
 	})
 	t.Run("stays open", func(t *testing.T) {
-		if left := settledWatchers(func() int { return 4 }, 3, 40*time.Millisecond); left != 1 {
-			t.Errorf("left = %d, want 1: an instance that stays open is a leak", left)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			left := settledWatchers(func() int { return 4 }, 3, 40*time.Millisecond)
+			if took := time.Since(start); left != 1 || took != 40*time.Millisecond {
+				t.Errorf("left = %d after %v, want 1 at the end of the 40ms wait: an instance that stays open is a leak", left, took)
+			}
+		})
 	})
 	t.Run("already at the start", func(t *testing.T) {
-		start := time.Now()
-		if left := settledWatchers(func() int { return 3 }, 3, 5*time.Second); left != 0 || time.Since(start) > time.Second {
-			t.Errorf("left = %d after %v, want 0 at once", left, time.Since(start))
-		}
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			left := settledWatchers(func() int { return 3 }, 3, 5*time.Second)
+			if took := time.Since(start); left != 0 || took != 0 {
+				t.Errorf("left = %d after %v, want 0 at once", left, took)
+			}
+		})
 	})
 }

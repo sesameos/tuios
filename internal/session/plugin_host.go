@@ -72,14 +72,10 @@ func newPluginHost(d *Daemon, cfg config.PluginsConfig) *pluginHost {
 }
 
 func (h *pluginHost) pluginDirs() herdrplugin.Dirs {
-	path := h.d.configPath
-	if path == "" {
-		path, _ = config.GetConfigPath()
-	}
 	h.mu.Lock()
 	dirs := slices.Clone(h.dirs)
 	h.mu.Unlock()
-	return herdrplugin.DefaultDirs(path, dirs)
+	return herdrplugin.DefaultDirs(dirs)
 }
 
 func (h *pluginHost) entries(fresh bool) []herdrplugin.Entry {

@@ -36,6 +36,31 @@ tuios integration status rex      # the files, whether Rex loaded them, what tui
 tuios integration uninstall rex   # removes the marked line and tuios.lua, then reloads
 ```
 
+### From a Nix or other declared configuration
+
+A configuration that builds Rex's config itself, such as a layered `init.lua`
+in the Nix store, loads `tuios.lua` from the tuios package and does not run
+install. The tuios package ships it at `share/tuios/rex/tuios.lua`, written at
+build time from the same file install writes (`tuios integration render rex`).
+The Rex config loads it with:
+
+```lua
+dofile("/nix/store/…-tuios-…/share/tuios/rex/tuios.lua").setup{}
+```
+
+Name the file in tuios's own config so `integration status rex` judges it:
+
+```toml
+[rex]
+lua = "/nix/store/…-tuios-…/share/tuios/rex/tuios.lua"
+bridge = true   # optional: keep Rex blocks in step with tuios panes
+```
+
+The tuios flake's `lib.configure` sets `lua` to the package's file. With `lua`
+set, status reports that file and whether Rex lists the tuios actions, and
+install and uninstall refuse and change none of Rex's files, since the
+configuration that declares the file is the one that loads it.
+
 ## The actions
 
 The actions are tuios's own: every row of the tuios command palette that

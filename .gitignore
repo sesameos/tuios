@@ -1,6 +1,14 @@
 tuios
 tuios-web
 tuios.exe
+# Binaries go build ./cmd/NAME leaves in the repository root.
+/guios
+/guios2
+/sketch-wasm
+/tuios-fuzz
+/tuios-mobile
+/tuios-server
+/tuios-wasm
 dist/
 *.mov
 .DS_Store
@@ -9,6 +17,9 @@ dist/
 !cmd/tuios-web/
 .direnv/
 result
+
+# Written by the devshell's git-hooks.nix installer: a link into the Nix store.
+/.pre-commit-config.yaml
 *.backup
 *.prof
 cpu.prof

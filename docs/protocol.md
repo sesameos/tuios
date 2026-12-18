@@ -6478,8 +6478,9 @@ below).
 {"result": {"type": "agent_resumed", "window_id": "3f2a9c1e", "harness": "claude-code", "agent_session_id": "5f1c", "argv": ["claude", "--resume", "5f1c"], "command": "claude --resume 5f1c", "typed": true}}
 ```
 
-The command is the harness manifest's `[resume] argv` with `{session_id}`
-replaced by the window's `agent_session_id`. The harness is the window's
+The command is the harness manifest's `[launch] program` followed by its
+`[resume] args`, with `{session_id}` replaced by the window's
+`agent_session_id`. The harness is the window's
 `agent_session_harness`, else its `harness_id` for state written before that
 field existed. The command is typed followed by a carriage return, and the
 pane's `resume` Inbox item, if one is open, closes with reason `resolved`.
@@ -6666,7 +6667,9 @@ Params: `harness` (optional): only the conversations of this harness.
 ```
 
 `flags` are the kept flags of the agent's command line, which the resume
-command carries. `ended_at` is in unix milliseconds. `resume-agent` with
+command carries. `program`, when set, is the path the agent was started from,
+which the resume command runs while it is still a file (see
+[Kept flags](AGENT_STATE.md#kept-flags)). `ended_at` is in unix milliseconds. `resume-agent` with
 `conversation` starts one again.
 
 ### forget-conversation

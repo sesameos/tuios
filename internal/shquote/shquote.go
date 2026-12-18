@@ -26,6 +26,18 @@ func Word(s string) string {
 	return s
 }
 
+// Arg is s as one word of a command line typed at a shell: as it is when sh
+// passes every byte through, and Quote(s) otherwise, as Word, except that a
+// word of the shape NAME=value passes as it is. A line built from words, such
+// as tuios run's, then reads a leading NAME=value as the assignment a person
+// typing it means, and every other word reaches the command as one argument.
+func Arg(s string) string {
+	if s != "" && plain(s) {
+		return s
+	}
+	return Quote(s)
+}
+
 func plain(s string) bool {
 	for i := range len(s) {
 		c := s[i]

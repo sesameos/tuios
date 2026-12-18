@@ -345,22 +345,8 @@ func (d *Daemon) herdrPluginUnlink(cs *connState, params json.RawMessage) (any, 
 		}
 	}
 	if herr := d.writePlugins(func(path string) error {
-		cur, err := config.PluginsInFile(path)
-		if err != nil {
-			return err
-		}
-		for _, dir := range cur.Dirs {
-			if slices.ContainsFunc(dirs, func(d string) bool { return herdrplugin.SamePath(d, dir) }) {
-				dropped = append(dropped, dir)
-				if ok, err := config.RemovePluginDirInFile(path, dir); err != nil {
-					return err
-				} else if ok {
-					removed = true
-				}
-			}
-		}
-		ok, err := config.SetPluginEnabledInFile(path, id, false)
-		removed = removed || ok
+		var err error
+		dropped, removed, err = config.UnlinkPluginInFile(path, id, dirs)
 		return err
 	}, func(cfg *config.PluginsConfig) {
 		cfg.Dirs = slices.DeleteFunc(cfg.Dirs, func(dir string) bool { return slices.Contains(dropped, dir) })

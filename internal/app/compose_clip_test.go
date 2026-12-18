@@ -2,11 +2,9 @@ package app
 
 import (
 	"image"
-	"math"
 	"math/rand"
 	"strings"
 	"testing"
-	"time"
 
 	"charm.land/lipgloss/v2"
 )
@@ -107,66 +105,19 @@ func BenchmarkBlitClipped(b *testing.B) {
 	})
 }
 
-// TestBlitClippedBudget holds blitClipped to the cost of blit. A clipped pane
-// is drawn on every frame of a session view, and the cell-by-cell copy cost
-// three times as much as blit. The budget is a ratio of the two, measured on
-// the same machine in the same run.
-//
-// The two are timed in short samples that take turns, and each side keeps its
-// fastest sample. CI runs this package beside other test processes, and timing
-// all of one side before all of the other let a burst of their load land on
-// one side only: blitClipped read 2.0 to 2.4 times blit on runners where it is
-// 1.0 on an idle machine. Load only ever adds time, so the fastest of many
-// short samples is the cost with the least load in it, for both sides alike.
-func TestBlitClippedBudget(t *testing.T) {
-	if testing.Short() {
-		t.Skip("timing budget")
-	}
-	if raceEnabled {
-		t.Skip("timings are not meaningful under -race")
-	}
+// TestBlitClippedCopiesRows holds blitClipped to blit's cost by its path, not
+// by a clock. A clipped pane is drawn on every frame of a session view, and
+// the cell-by-cell path cost three times as much as blit's row copy. Every
+// row of a pane of plain text crossing the clip must take the row copy, and
+// blitClipped must allocate nothing. Both hold on any machine under any load;
+// BenchmarkBlitClipped measures the time.
+func TestBlitClippedCopiesRows(t *testing.T) {
 	cl, canvas, clip := clippedPaneLayer(t)
-	clipped, plain := fastestInTurns(
-		func() { cl.blitClipped(canvas, 0, 0, clip) },
-		func() { cl.blit(canvas, 0, 0) },
-	)
-	t.Logf("blitClipped %.0f ns/op, blit %.0f ns/op, ratio %.2f", clipped, plain, clipped/plain)
-	if clipped > 2*plain {
-		t.Errorf("blitClipped costs %.1fx blit, want at most 2x", clipped/plain)
+	for row := range cl.h {
+		from, to := max(0, clip.Min.X), min(cl.w, clip.Max.X)
+		if !cl.clipCopies(canvas.Lines[row], row, 0, from, to) {
+			t.Fatalf("row %d of a plain pane crossing the clip is copied cell by cell", row)
+		}
 	}
-}
-
-func fastestInTurns(a, b func()) (nsA, nsB float64) {
-	const rounds = 40
-	calls := 1
-	for calls < 1<<20 {
-		start := time.Now()
-		for range calls {
-			a()
-		}
-		if time.Since(start) >= 2*time.Millisecond {
-			break
-		}
-		calls *= 2
-	}
-	sample := func(fn func()) float64 {
-		start := time.Now()
-		for range calls {
-			fn()
-		}
-		return float64(time.Since(start).Nanoseconds()) / float64(calls)
-	}
-	nsA, nsB = math.Inf(1), math.Inf(1)
-	for round := range rounds {
-		first, second := a, b
-		if round%2 == 1 {
-			first, second = b, a
-		}
-		x, y := sample(first), sample(second)
-		if round%2 == 1 {
-			x, y = y, x
-		}
-		nsA, nsB = min(nsA, x), min(nsB, y)
-	}
-	return nsA, nsB
+	allocsAtMost(t, "blitClipped/plain", 0, func() { cl.blitClipped(canvas, 0, 0, clip) })
 }

@@ -19,6 +19,7 @@ The defaults are the ones on Linux. Some defaults are different on macOS.
 | <a id="agents.card_preview_width"></a>`agents.card_preview_width` | string | empty | The width of the task board's preview panel: a number of cells, such as 70, or a share of the view, such as 40%. Empty is 40%, at least 44 and at most 96 cells. A drag on the edge of the panel changes it, and the view keeps that choice. |
 | <a id="agents.enabled"></a>`agents.enabled` | bool | `true` | Agents, the Inbox, mail and approvals. Turn off to keep only the multiplexer. |
 | <a id="agents.fold_working"></a>`agents.fold_working` | bool | `false` | Fold the Working group of the agents view. F folds or opens a group, and the view keeps that choice. |
+| <a id="agents.hook_socket"></a>`agents.hook_socket` | string | `auto` | The tool the hooks that integration install writes forward events through, so a hook reports without starting tuios. auto finds nc or socat on PATH. none starts tuios for each event. nc or socat names the tool, and an absolute path to one pins it. integration status judges the hooks against the same choice. |
 | <a id="agents.list_width"></a>`agents.list_width` | string | empty | The width of the agents view's list: a number of cells, such as 52, or a share of the view, such as 30%. Empty follows the screen. The < and > keys and a drag on the edge of the list change it, and the view keeps that choice. |
 | <a id="agents.max_depth"></a>`agents.max_depth` | int | `0` | The deepest pane that a chain of agents may start. A pane that you open is at depth 0, and an agent that it starts is at depth 1. The daemon refuses a start past this depth, whatever grants the caller holds. 0 sets no cap. The daemon reads it when it starts and when the file changes. Range: 0 to 8. |
 | <a id="agents.mermaid"></a>`agents.mermaid` | string | `auto` | How the agents view and quick look draw a Mermaid block. picture: kitty graphics. text: box-drawing text. auto: a picture where the terminal has kitty graphics. The header of a block switches that block. Values: `auto`, `picture`, `text`. |
@@ -164,6 +165,7 @@ The defaults are the ones on Linux. Some defaults are different on macOS.
 | <a id="appearance.zoom_max_width"></a>`appearance.zoom_max_width` | int | `0` | Width in cells of a zoomed pane. 0 fills the screen. `--zoom-max-width` sets it for one run. |
 | <a id="appearance.zoom_size"></a>`appearance.zoom_size` | int | `95` | How much of the screen a zoomed pane takes, as a percent. Below 100 the layout around it stays visible at the edges. Range: 50 to 100. |
 | <a id="shell.integration"></a>`shell.integration` | string | `auto` | Turn on prompt marks in the bash and zsh shells that new panes start. Your files do not change. off starts each shell as it is Values: `auto`, `off`. |
+| <a id="shell.kind"></a>`shell.kind` | string | `auto` | Which shell new panes start, for a shell whose file name does not say: bash or zsh. auto goes by the name Values: `auto`, `bash`, `zsh`. |
 | <a id="shell.login"></a>`shell.login` | bool | `false` | Start the shell of each new pane as a login shell, as a macOS terminal does. Then it reads .zprofile, .bash_profile or .profile |
 
 ## dock
@@ -577,11 +579,19 @@ The description of a table names its keys.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | <a id="daemon.agent_binaries"></a>`daemon.agent_binaries` | list | `[]` | More program names to treat as agents, added to the built-in list. |
+| <a id="daemon.binary"></a>`daemon.binary` | string | `empty` | The tuios binary that restart-server, the app's restart and daemon upgrade run, as an absolute path such as a Nix store path. Empty runs the newer of the started-from tuios and the tuios on PATH. A path that is not absolute, or names no file, is an error. |
+| <a id="shell.integration_dir"></a>`shell.integration_dir` | string | `empty` | A folder that holds this build's shell integration scripts, as an absolute path such as a Nix store path: tuios shell-integration write DIR fills one. tuios then writes none. Empty writes them under the state folder. A folder that is not absolute, or whose scripts are not this build's, turns the integration off for new panes and is logged. |
 | <a id="rex.servers"></a>`rex.servers` | list | `[]` | More Rex servers to list: a tailnet host, host:port, http://host:port or unix:///path. This machine's Rex server and its hosts are listed without it. |
 | <a id="daemon.single_client"></a>`daemon.single_client` | bool | `false` | Keep one client for each session. Each attach detaches the other clients of the session, as tuios attach -d does. |
 | <a id="daemon.ssh_agent"></a>`daemon.ssh_agent` | string | `off` | follow gives each session a link to the ssh agent of the client used last. New panes get SSH_AUTH_SOCK set to the link. Values: `off`, `follow`. |
 | <a id="daemon.display"></a>`daemon.display` | string | `follow` | follow gives the new panes of a daemon with no display the display of the local client. off gives them none. Values: `follow`, `off`. |
 | <a id="daemon.respond_from_shell"></a>`daemon.respond_from_shell` | bool | `false` | Let a program outside every pane act for you. It can answer the prompt of an agent, answer an ask-human question and close an Inbox item. Rex actions use it. tuios refuses a caller inside a pane either way. |
+
+### rex
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| <a id="rex.lua"></a>`rex.lua` | string | `empty` | The tuios.lua a configuration loads into Rex itself, as an absolute path such as a Nix store path: integration status judges that file and whether Rex lists the tuios actions, and integration install and uninstall rex leave Rex's files alone. Empty means install places tuios.lua beside Rex's init.lua. |
 
 ### hosts
 
@@ -601,7 +611,7 @@ The description of a table names its keys.
 | <a id="hosts.NAME.allow"></a>`hosts.NAME.allow` | list | `["list", "mail", "open", "write", "files", "transcripts", "x11"]` | What the machine may do here over the link. An empty list allows nothing. Unset takes the value of [hosts."*"], then the default. Values: `list`, `mail`, `open`, `write`, `respond`, `files`, `transcripts`, `x11`. |
 | <a id="hosts.NAME.hold_mail"></a>`hosts.NAME.hold_mail` | bool | `false` | Hold mail from the machine in the Inbox until you pass it on. Unset takes the value of [hosts."*"]. |
 | <a id="hosts.NAME.hosted_grace"></a>`hosts.NAME.hosted_grace` | string | `1` | How long a pane that this machine runs for the other machine waits after the link drops, as a Go duration. 0 ends the pane with the link. |
-| <a id="hosts.NAME.files_roots"></a>`hosts.NAME.files_roots` | list | the receive folder | The folders the machine may write in, with the files capability. The receive folder is ~/Downloads/tuios, or $XDG_DOWNLOAD_DIR/tuios on Linux. An empty list allows only the drop folder. |
+| <a id="hosts.NAME.files_roots"></a>`hosts.NAME.files_roots` | list | the receive folder | The folders the machine may write in, with the files capability. The receive folder is tuios in the downloads folder the system names: $XDG_DOWNLOAD_DIR or user-dirs.dirs on Linux, the Downloads known folder on Windows, ~/Downloads on macOS. An empty list allows only the drop folder. |
 | <a id="hosts.NAME.files_read_roots"></a>`hosts.NAME.files_read_roots` | list | not set | The folders the machine may read. Not set allows every file you can read, apart from the read deny list. A list also allows the folders of files_roots. |
 | <a id="hosts.NAME.files_min_free"></a>`hosts.NAME.files_min_free` | string | `1GiB` | The free space a write must leave on its disk: a whole number with B, KB, MB, GB, TB, KiB, MiB, GiB or TiB. 0 turns the check off. |
 | <a id="hosts.NAME.files_max_entries"></a>`hosts.NAME.files_max_entries` | int | `20000` | The most new files and folders the machine may make here in ten minutes. Past it, a copy waits. 0 turns the bound off. |
@@ -649,6 +659,7 @@ The description of a table names its keys.
 | <a id="agents.checkpoints.keep"></a>`agents.checkpoints.keep` | int | `50` | How many checkpoints one pane keeps, at most 1000. 0 uses the default. |
 | <a id="agents.checkpoints.max_untracked_mb"></a>`agents.checkpoints.max_untracked_mb` | int | `50` | Leave an untracked file larger than this many megabytes out of a checkpoint. A negative value sets no limit. |
 | <a id="agents.presets.NAME"></a>`agents.presets.NAME` | table | none | A way to start one kind of agent: tuios start-agent --preset NAME. It names the agent and any of cwd, args, add_dirs, grants, model, effort, permission_mode, env, after_ready and ready_timeout. |
+| <a id="agents.integrations.NAME"></a>`agents.integrations.NAME` | table | none | Where the harness NAME loads a declared tuios integration, for one that a Nix module or a provisioning tool generates: config_dir, and the lists settings, mcp, skills and plugins of absolute paths. integration status and doctor agents look there as well as where install writes. |
 
 ### notify
 

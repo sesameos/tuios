@@ -25,7 +25,7 @@ argv = ["{session_id}"]`, "argv[0]"},
 		{"shell metacharacter", `[resume]
 argv = ["xagent", "--resume", "{session_id}", ";", "rm"]`, "token 3"},
 		{"space", `[resume]
-argv = ["xagent --resume", "{session_id}"]`, "token 0"},
+argv = ["xagent --resume", "{session_id}"]`, "program"},
 		{"empty token", `[resume]
 argv = ["xagent", "", "{session_id}"]`, "token 1"},
 		{"another placeholder", `[resume]

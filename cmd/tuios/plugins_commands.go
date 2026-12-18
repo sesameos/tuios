@@ -421,19 +421,13 @@ func newPluginsUnlinkCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				var places []string
 				for _, e := range entries {
 					if e.ID == id && e.Origin == herdrplugin.OriginConfig {
-						cfg, _ := config.PluginsInFile(path)
-						for _, dir := range cfg.Dirs {
-							if abs, _ := filepath.Abs(dir); abs == filepath.Dir(e.Path) || dir == filepath.Dir(e.Path) || dir == e.Path {
-								if _, err := config.RemovePluginDirInFile(path, dir); err != nil {
-									return err
-								}
-							}
-						}
+						places = append(places, filepath.Dir(e.Path), e.Path)
 					}
 				}
-				if _, err := config.SetPluginEnabledInFile(path, id, false); err != nil {
+				if _, _, err := config.UnlinkPluginInFile(path, id, places); err != nil {
 					return err
 				}
 			}
@@ -464,13 +458,9 @@ func newPluginsBuildCommand() *cobra.Command {
 			if err := paneConfirm("build", e.ID, "", ""); err != nil {
 				return err
 			}
-			path, err := pluginsConfigPath()
-			if err != nil {
-				return err
-			}
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 			defer stop()
-			return runPluginBuild(ctx, cmd, e.Plugin, herdrplugin.DefaultDirs(path, nil))
+			return runPluginBuild(ctx, cmd, e.Plugin, herdrplugin.DefaultDirs(nil))
 		},
 	}
 }
@@ -633,11 +623,7 @@ func pluginConfigDir(id string) (string, error) {
 	if !ok {
 		return "", errfmt.Errorf("invalid plugin id %q", id)
 	}
-	path, err := pluginsConfigPath()
-	if err != nil {
-		return "", err
-	}
-	dirs := herdrplugin.DefaultDirs(path, nil)
+	dirs := herdrplugin.DefaultDirs(nil)
 	if err := dirs.EnsureUserDirs(n); err != nil {
 		return "", err
 	}

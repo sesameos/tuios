@@ -140,14 +140,23 @@ type NotifyTriggers struct {
 // NtfyConfig is [notify.ntfy]: a topic on an ntfy server.
 type NtfyConfig struct {
 	// URL is the topic's address, such as https://ntfy.sh/my-topic. On a
-	// public server the topic name is the secret, so it is never logged.
-	URL string `toml:"url"`
+	// public server the topic name is the secret, so it is never logged, and
+	// it can come from url_env or url_file instead, as a token does, so a
+	// configuration kept in a readable place (a Nix store) does not hold it.
+	URL     string `toml:"url,omitempty"`
+	URLEnv  string `toml:"url_env,omitempty"`
+	URLFile string `toml:"url_file,omitempty"`
 	// Priority is the ntfy priority, 1 to 5. Zero leaves it to the kind:
 	// 4 for an item that waits on the person, 3 for the rest.
 	Priority  int    `toml:"priority,omitempty"`
 	Token     Secret `toml:"token,omitempty"`
 	TokenEnv  string `toml:"token_env,omitempty"`
 	TokenFile string `toml:"token_file,omitempty"`
+}
+
+// TopicURL is the topic's address from url, url_env or url_file.
+func (p NtfyConfig) TopicURL() (string, error) {
+	return ResolveSecret("ntfy.url", Secret(p.URL), p.URLEnv, p.URLFile)
 }
 
 // PushoverConfig is [notify.pushover]: the Pushover API.
@@ -300,7 +309,8 @@ func (n *NotifyConfig) Triggered(kind string) bool {
 func (n *NotifyConfig) Destinations() []string {
 	var out []string
 	if n.Ntfy != nil {
-		out = append(out, "ntfy\x00"+n.Ntfy.URL+"\x00"+secretOrigin(n.Ntfy.Token, n.Ntfy.TokenEnv, n.Ntfy.TokenFile))
+		p := n.Ntfy
+		out = append(out, "ntfy\x00"+secretOrigin(Secret(p.URL), p.URLEnv, p.URLFile)+"\x00"+p.URL+"\x00"+secretOrigin(p.Token, p.TokenEnv, p.TokenFile))
 	}
 	if n.Pushover != nil {
 		p := n.Pushover
@@ -330,10 +340,15 @@ func secretOrigin(inline Secret, env, file string) string {
 	return ""
 }
 
-// ResolveSecret reads a secret from the first source that is set: the value
-// in the file, then the environment variable, then the file. A secret with no
-// source is empty with no error. An error names the source, never the value.
-func ResolveSecret(inline Secret, env, file string) (string, error) {
+// ResolveSecret reads the secret key from the one source that is set: the
+// value in config.toml, the environment variable env, or the file. Two
+// sources set is an error naming them, never a choice between them. A secret
+// with no source is empty with no error. An error names the source, never the
+// value.
+func ResolveSecret(key string, inline Secret, env, file string) (string, error) {
+	if secretSources(inline, env, file) > 1 {
+		return "", errfmt.Errorf("%s", secretSourcesError(key))
+	}
 	if inline != "" {
 		return strings.TrimSpace(inline.Reveal()), nil
 	}
@@ -366,6 +381,20 @@ func ResolveSecret(inline Secret, env, file string) (string, error) {
 	return "", nil
 }
 
+func secretSources(inline Secret, env, file string) int {
+	n := 0
+	for _, s := range []bool{inline != "", env != "", file != ""} {
+		if s {
+			n++
+		}
+	}
+	return n
+}
+
+func secretSourcesError(key string) string {
+	return "set only one of " + key + ", " + key + "_env and " + key + "_file"
+}
+
 func checkNotifyURL(raw string) string {
 	if strings.TrimSpace(raw) == "" {
 		return "the url is empty. Set it to the address that takes the notification"
@@ -394,20 +423,20 @@ func validateNotify(cfg *UserConfig, result *ValidationResult) {
 		}
 	}
 	sources := func(key string, inline Secret, env, file string) {
-		set := 0
-		for _, s := range []bool{inline != "", env != "", file != ""} {
-			if s {
-				set++
-			}
-		}
-		if set > 1 {
-			warn(key, "set only one of "+key+", "+key+"_env and "+key+"_file. The first one in that order is used")
+		if secretSources(inline, env, file) > 1 {
+			result.Errors = append(result.Errors, ValidationError{Field: "notify", Key: key, Message: secretSourcesError(key) + ". Nothing is sent through it until one is left"})
 		}
 	}
 	if p := n.Ntfy; p != nil {
-		if why := checkNotifyURL(p.URL); why != "" {
-			warn("ntfy.url", why)
+		switch {
+		case p.URL != "":
+			if why := checkNotifyURL(p.URL); why != "" {
+				warn("ntfy.url", why)
+			}
+		case p.URLEnv == "" && p.URLFile == "":
+			warn("ntfy.url", checkNotifyURL(""))
 		}
+		sources("ntfy.url", Secret(p.URL), p.URLEnv, p.URLFile)
 		if p.Priority < 0 || p.Priority > 5 {
 			warn("ntfy.priority", "priority must be 1 to 5, or 0 for the default")
 		}

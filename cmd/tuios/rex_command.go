@@ -10,6 +10,7 @@ import (
 
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 	"github.com/Gaurav-Gosain/tuios/internal/jsonx"
+	"github.com/Gaurav-Gosain/tuios/internal/selfbin"
 	"github.com/Gaurav-Gosain/tuios/internal/session"
 )
 
@@ -177,13 +178,9 @@ Otherwise a new pane opens the block with its screen and scrollback.`,
 			if hit.server.Status != "up" {
 				return errfmt.Errorf("the Rex server %s is %s. %s", hit.server.Name, hit.server.Status, hit.server.Reason)
 			}
-			self, err := os.Executable()
-			if err != nil {
-				self = "tuios"
-			}
 			return runNewWindow(newWindowOptions{
 				session: sess, name: hit.block.Label, focus: !noFocus,
-				command:     []string{self, "rex-attach", hit.server.Target, "--block", hit.block.ID, "--view"},
+				command:     []string{selfbin.Running(), "rex-attach", hit.server.Target, "--block", hit.block.ID, "--view"},
 				closeOnExit: true,
 			})
 		},
@@ -215,11 +212,7 @@ tuios rex ls, or any target new-window --rex takes. The default is local.`,
 					}
 				}
 			}
-			self, err := os.Executable()
-			if err != nil {
-				self = "tuios"
-			}
-			return runNewWindow(newWindowOptions{session: sess, focus: !noFocus, command: []string{self, "rex-attach", target}, closeOnExit: true})
+			return runNewWindow(newWindowOptions{session: sess, focus: !noFocus, command: []string{selfbin.Running(), "rex-attach", target}, closeOnExit: true})
 		},
 	}
 	addSessionFlag(cmd, &sess)

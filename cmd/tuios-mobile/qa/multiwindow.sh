@@ -28,7 +28,9 @@
 # size, as it does for every app, so the freeform steps come last.
 #
 # Each file in qa/mutants/multiwindow-*.patch is a bug it must catch.
-# shellcheck disable=SC2016 # the checks are eval'd strings
+# The checks are eval'd strings, and check, trap and eval call the helpers
+# by name.
+# shellcheck disable=SC2016,SC2329
 set -euo pipefail
 
 serial=${ANDROID_SERIAL:-}

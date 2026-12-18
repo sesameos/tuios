@@ -16,11 +16,30 @@ import (
 	"github.com/Gaurav-Gosain/tuios/internal/testutil"
 )
 
+func safeAbove(t *testing.T, dir string) (string, bool) {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	me := os.Geteuid()
+	for d := filepath.Dir(resolved); ; d = filepath.Dir(d) {
+		if !safeFolder(d, me) {
+			return d, false
+		}
+		if d == filepath.Dir(d) {
+			return "", true
+		}
+	}
+}
+
 // The agent socket a split passes on comes from another process's
 // environment. Ways it could be wrong: a link that points at another user's
 // socket, or a socket in a folder another user can write to, where the name
 // can be swapped. Only a socket of this user, in a folder only this user can
-// write, is passed.
+// write, is passed. Where a folder above the test's own is not safe (a user
+// namespace that does not map root shows / as the overflow uid), no socket
+// can pass, and only the refusals are checked.
 func TestOwnedSocket(t *testing.T) {
 	owned := func(path string) bool {
 		_, ok := ownedSocket(path)
@@ -40,7 +59,9 @@ func TestOwnedSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	sock := listen(private)
-	if !owned(sock) {
+	if unsafe, ok := safeAbove(t, private); !ok {
+		t.Logf("%s fails the folder rule here, so only refusals are checked", unsafe)
+	} else if !owned(sock) {
 		t.Fatalf("a socket in a private folder was refused")
 	}
 	link := filepath.Join(private, "link")
@@ -98,16 +119,20 @@ func TestOwnedSocketFollowsASafeSymlinkAncestor(t *testing.T) {
 		t.Fatal(err)
 	}
 	sock := listen(safeTarget)
-	got, ok := ownedSocket(filepath.Join(safeLink, "s"))
-	if !ok {
-		t.Fatalf("a socket reached through a symlink to a safe folder was refused: %s", sock)
-	}
-	realTarget, err := filepath.EvalSymlinks(safeTarget)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := filepath.Join(realTarget, "s"); got != want {
-		t.Fatalf("ownedSocket returned %q for a socket reached through a link, want the resolved %q", got, want)
+	if unsafe, safe := safeAbove(t, safeTarget); !safe {
+		t.Logf("%s fails the folder rule here, so only refusals are checked", unsafe)
+	} else {
+		got, ok := ownedSocket(filepath.Join(safeLink, "s"))
+		if !ok {
+			t.Fatalf("a socket reached through a symlink to a safe folder was refused: %s", sock)
+		}
+		realTarget, err := filepath.EvalSymlinks(safeTarget)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := filepath.Join(realTarget, "s"); got != want {
+			t.Fatalf("ownedSocket returned %q for a socket reached through a link, want the resolved %q", got, want)
+		}
 	}
 
 	unsafeTarget := filepath.Join(root, "unsafe")
@@ -128,17 +153,22 @@ func TestOwnedSocketFollowsASafeSymlinkAncestor(t *testing.T) {
 }
 
 // ssh -G reads ~/.ssh/config, where a Match exec can start a child that keeps
-// ssh's output open. The lookup must still return at its timeout.
+// ssh's output open. The lookup must still return at its timeout. The fake
+// and its child sleep for a day, so only sshResolveTimeout can end the
+// lookup. The guard is far past it; a lookup the guard ended waited on them.
 func TestResolveSSHHostNameIsBounded(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "ssh")
-	script := "#!/bin/sh\nsleep 30 &\nsleep 30\n"
+	script := "#!/bin/sh\nsleep 86400 &\nsleep 86400\n"
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
-	got := resolveSSHHostName(remoteLogin{bin: bin, dest: "h"})
-	if took := time.Since(start); took > sshResolveTimeout+2*time.Second {
-		t.Fatalf("ssh -G took %v, want at most about %v", took, sshResolveTimeout)
+	done := make(chan string, 1)
+	go func() { done <- resolveSSHHostName(remoteLogin{bin: bin, dest: "h"}) }()
+	var got string
+	select {
+	case got = <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("ssh -G was still waiting at the test's guard: the lookup waited on the child")
 	}
 	if got != "" {
 		t.Fatalf("got %q from an ssh that printed nothing", got)

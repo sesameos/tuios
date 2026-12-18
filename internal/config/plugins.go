@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
+	"github.com/Gaurav-Gosain/tuios/internal/herdrplugin"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -88,6 +89,30 @@ func RemovePluginDirInFile(path, dir string) (bool, error) {
 		return false, nil
 	}
 	return true, setPluginsKey(path, "dirs", slices.DeleteFunc(slices.Clone(cur.Dirs), func(s string) bool { return s == dir }))
+}
+
+// UnlinkPluginInFile removes from [plugins] dirs every entry that names one
+// of places, the folder or manifest a linked plugin was found at, with ~
+// expanded and links resolved as Discover reads them, and disables id. It
+// returns the entries it removed and whether the file changed.
+func UnlinkPluginInFile(path, id string, places []string) (dropped []string, changed bool, err error) {
+	cur, err := PluginsInFile(path)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, dir := range cur.Dirs {
+		if !slices.ContainsFunc(places, func(p string) bool { return herdrplugin.SamePath(p, dir) }) {
+			continue
+		}
+		ok, err := RemovePluginDirInFile(path, dir)
+		if err != nil {
+			return dropped, changed, err
+		}
+		dropped = append(dropped, dir)
+		changed = changed || ok
+	}
+	ok, err := SetPluginEnabledInFile(path, id, false)
+	return dropped, changed || ok, err
 }
 
 func setPluginsKey(path, key string, values []string) error {

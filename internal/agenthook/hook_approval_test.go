@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -139,36 +140,41 @@ func TestAgentHookPrintsNothingWithoutADecision(t *testing.T) {
 }
 
 // TestAgentHookGivesUpOnADaemonThatNeverAnswers bounds the hold on the hook's
-// side too, and a decision that arrives after it gave up is not printed.
+// side too, and a decision that arrives after it gave up is not printed. The
+// daemon answers only after Run returns. The run is in a synctest bubble, so
+// Run returns exactly at HoldMax, and synctest.Wait lets the late answer land
+// before stdout is read.
 func TestAgentHookGivesUpOnADaemonThatNeverAnswers(t *testing.T) {
-	late := make(chan struct{})
-	d := &holdDaemon{answer: func(map[string]any) (json.RawMessage, error) {
-		<-late
-		return json.RawMessage(`{"decision":"once","reason":"answered"}`), nil
-	}}
-	var stdout, stderr bytes.Buffer
-	start := time.Now()
-	Run(Options{Explain: true}, []string{"claude-code"}, IO{
-		Stdin:      strings.NewReader(claudeBash),
-		Stdout:     &stdout,
-		Stderr:     &stderr,
-		Getenv:     func(k string) string { return map[string]string{"TUIOS_PANE_ID": "w7"}[k] },
-		Dial:       func() (Caller, error) { return d, nil },
-		Self:       func() (int, []int) { return 0, nil },
-		HarnessPID: func([]int) int { return 0 },
-		HoldMax:    50 * time.Millisecond,
+	synctest.Test(t, func(t *testing.T) {
+		late := make(chan struct{})
+		d := &holdDaemon{answer: func(map[string]any) (json.RawMessage, error) {
+			<-late
+			return json.RawMessage(`{"decision":"once","reason":"answered"}`), nil
+		}}
+		var stdout, stderr bytes.Buffer
+		start := time.Now()
+		Run(Options{Explain: true}, []string{"claude-code"}, IO{
+			Stdin:      strings.NewReader(claudeBash),
+			Stdout:     &stdout,
+			Stderr:     &stderr,
+			Getenv:     func(k string) string { return map[string]string{"TUIOS_PANE_ID": "w7"}[k] },
+			Dial:       func() (Caller, error) { return d, nil },
+			Self:       func() (int, []int) { return 0, nil },
+			HarnessPID: func([]int) int { return 0 },
+			HoldMax:    50 * time.Millisecond,
+		})
+		if took := time.Since(start); took != 50*time.Millisecond {
+			t.Fatalf("the hook took %v, want its 50ms hold", took)
+		}
+		close(late)
+		synctest.Wait()
+		if stdout.Len() != 0 {
+			t.Fatalf("printed %q after giving up", stdout.String())
+		}
+		if !strings.Contains(stderr.String(), "gave up") {
+			t.Errorf("explain: %s", stderr.String())
+		}
 	})
-	if took := time.Since(start); took > 3*time.Second {
-		t.Fatalf("the hook took %s", took)
-	}
-	close(late)
-	time.Sleep(50 * time.Millisecond)
-	if stdout.Len() != 0 {
-		t.Fatalf("printed %q after giving up", stdout.String())
-	}
-	if !strings.Contains(stderr.String(), "gave up") {
-		t.Errorf("explain: %s", stderr.String())
-	}
 }
 
 // TestAgentHookOnlyHoldsItsOwnBlock: no hold unless this hook's report left

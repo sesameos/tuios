@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/Gaurav-Gosain/mygo"
 	"github.com/Gaurav-Gosain/mygo/ui"
-	"github.com/adrg/xdg"
 
 	"github.com/Gaurav-Gosain/tuios/internal/config"
 	"github.com/Gaurav-Gosain/tuios/internal/guios/client"
@@ -32,8 +30,8 @@ type tuiosKeys struct {
 	leader   string
 	literal  []byte
 	whichKey bool
-	path     string
-	modTime  time.Time
+	stamp    string
+	loaded   bool
 	nestExit string
 	palette  []keyChord
 
@@ -50,12 +48,8 @@ type tuiosKeys struct {
 
 func (a *App) loadKeys() {
 	tk := &a.tk
-	path, _ := xdg.SearchConfigFile("tuios/config.toml")
-	var mod time.Time
-	if fi, err := os.Stat(path); err == nil {
-		mod = fi.ModTime()
-	}
-	if tk.reg != nil && path == tk.path && mod.Equal(tk.modTime) {
+	stamp := config.Stamp()
+	if tk.reg != nil && tk.loaded && stamp == tk.stamp {
 		return
 	}
 	cfg, err := config.LoadUserConfig()
@@ -83,8 +77,8 @@ func (a *App) loadKeys() {
 	a.copyFlash, a.copyFlashColor = copySweep(cfg.Appearance.Selection)
 	tk.palette = append(paletteChords(cfg.Keybindings.Global["command_palette"]),
 		paletteChords(cfg.Keybindings.GUI["command_palette"])...)
-	first := tk.path == "" && tk.modTime.IsZero()
-	tk.path, tk.modTime = path, mod
+	first := !tk.loaded
+	tk.stamp, tk.loaded = stamp, true
 	if !first && a.win != nil {
 		mygo.App.SetMenu(a.menu())
 		a.applyGlobalShortcuts()
@@ -92,8 +86,7 @@ func (a *App) loadKeys() {
 }
 
 func (a *App) reloadKeys() {
-	a.tk.modTime = time.Time{}
-	a.tk.path = "-"
+	a.tk.stamp = "\x00reload"
 	a.loadKeys()
 }
 

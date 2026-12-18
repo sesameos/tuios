@@ -1,4 +1,4 @@
-schema_version = 1
+schema_version = 2
 id             = "claude-code"
 display_name   = "Claude Code"
 aliases        = ["claude", "claudecode"]
@@ -424,7 +424,7 @@ images_source   = "a paste that is only an image path attaches the image; not me
 # session_id, and claude --resume takes it. The process does not survive the
 # restart; this starts a new one on the same conversation.
 [resume]
-argv   = ["claude", "--resume", "{session_id}"]
+args   = ["--resume", "{session_id}"]
 source = "claude --help: -r, --resume [value] resumes a conversation by session id; herdr src/agent_resume.rs"
 # The flags that go on with the folder's most recent conversation without
 # naming it, read off a running claude's command line to find its transcript.

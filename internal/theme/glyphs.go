@@ -1,7 +1,9 @@
 package theme
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Gaurav-Gosain/tuios/internal/chromekit"
+	"github.com/Gaurav-Gosain/tuios/internal/confdirs"
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 	"github.com/Gaurav-Gosain/tuios/internal/jsonx"
 	"github.com/adrg/xdg"
@@ -210,6 +213,14 @@ func GetGlyphsDir() (string, error) {
 	return filepath.Dir(keepFile), nil
 }
 
+// GlyphsWriteDir is the directory GetGlyphsDir returns, without creating it.
+func GlyphsWriteDir() string { return confdirs.Write("glyphs") }
+
+// GlyphDirs are the directories glyph sets load from, lowest precedence
+// first: the system and Nix configuration folders, then the person's own. A
+// set in a later directory replaces one with the same id.
+func GlyphDirs() []string { return confdirs.Read("glyphs") }
+
 var (
 	glyphMu            sync.RWMutex
 	userGlyphSets      = map[string]*GlyphSet{}
@@ -227,31 +238,35 @@ var (
 // telling it the set it authored does not exist is the one answer that is
 // certainly wrong.
 func ReloadGlyphSets() (loaded, problems []string) {
-	dir, err := GetGlyphsDir()
-	if err != nil {
-		return nil, []string{err.Error()}
-	}
 	sets := map[string]*GlyphSet{}
 	bySet := map[string][]string{}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, []string{fmt.Sprintf("failed to read glyphs directory: %v", err)}
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
-			continue
-		}
-		set, probs, err := loadGlyphSetFile(filepath.Join(dir, entry.Name()))
+	for _, dir := range GlyphDirs() {
+		entries, err := os.ReadDir(dir)
 		if err != nil {
-			problems = append(problems, fmt.Sprintf("skipping glyph set %s: %v", entry.Name(), err))
+			if !errors.Is(err, fs.ErrNotExist) {
+				problems = append(problems, fmt.Sprintf("failed to read glyphs directory %s: %v", dir, err))
+			}
 			continue
 		}
-		problems = append(problems, probs...)
-		if len(probs) > 0 {
-			bySet[set.ID] = probs
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
+				continue
+			}
+			set, probs, err := loadGlyphSetFile(filepath.Join(dir, entry.Name()))
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("skipping glyph set %s: %v", entry.Name(), err))
+				continue
+			}
+			problems = append(problems, probs...)
+			delete(bySet, set.ID)
+			if len(probs) > 0 {
+				bySet[set.ID] = probs
+			}
+			sets[set.ID] = set
 		}
-		sets[set.ID] = set
-		loaded = append(loaded, set.ID)
+	}
+	for id := range sets {
+		loaded = append(loaded, id)
 	}
 	sort.Strings(loaded)
 	glyphMu.Lock()

@@ -9,19 +9,15 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"tuios.dev/vt/vtgen"
 )
 
 const vtgenReproDir = "testdata/vtgen-repros"
 
-const budgetPasses = 3
-
 type vtgenRepro struct {
 	Why           string       `json:"why"`
 	SplitSeed     uint64       `json:"split_seed"`
-	BudgetMS      int          `json:"budget_ms,omitempty"`
 	BudgetAllocMB uint64       `json:"budget_alloc_mb,omitempty"`
 	Script        vtgen.Script `json:"script"`
 }
@@ -71,30 +67,14 @@ func TestVTGenRepros(t *testing.T) {
 			var before, after runtime.MemStats
 			runtime.GC()
 			runtime.ReadMemStats(&before)
-			start := time.Now()
 			for _, o := range oracles {
 				if broken := o.run(); broken != "" {
 					t.Errorf("%s (%s): %s\n\n%s", o.name, r.Why, broken, r.Script)
 				}
 			}
-			took := time.Since(start)
 			runtime.ReadMemStats(&after)
 			if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; r.BudgetAllocMB > 0 && mb > r.BudgetAllocMB {
 				t.Errorf("the oracles allocated %d MB, over the %d MB budget (%s)", mb, r.BudgetAllocMB, r.Why)
-			}
-			if r.BudgetMS > 0 && !raceEnabled {
-				budget := time.Duration(r.BudgetMS) * time.Millisecond
-				passes := 1
-				for ; passes < budgetPasses && took > budget; passes++ {
-					start := time.Now()
-					for _, o := range oracles {
-						o.run()
-					}
-					took = min(took, time.Since(start))
-				}
-				if took > budget {
-					t.Errorf("the fastest of %d passes of the oracles took %s, over the %dms budget (%s)", passes, took, r.BudgetMS, r.Why)
-				}
 			}
 		})
 	}

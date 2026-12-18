@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"sort"
@@ -422,6 +423,10 @@ type DaemonConfig struct {
 	// AgentBinaries lists extra binary names to treat as agents, merged with the
 	// built-in defaults (not replacing them).
 	AgentBinaries []string `toml:"agent_binaries"`
+	// Binary is the tuios binary a restart and a live upgrade run, as an
+	// absolute path such as a Nix store path. Set, it replaces the search of
+	// the started-from path and PATH. A relative or ~ path is ignored.
+	Binary string `toml:"binary,omitempty"`
 	// RespondFromShell lets a caller outside every pane act for the person
 	// without an attached client: respond to an agent's prompt, answer-ask and
 	// dismiss-attention. Off by default: those are then for the person at the
@@ -1551,6 +1556,7 @@ func DefaultConfig() *UserConfig {
 			ViewList:          AgentsViewListColumn,
 			Mermaid:           AgentsMermaidAuto,
 			NameHint:          NameHintOn,
+			HookSocket:        HookSocketAuto,
 			Askpass:           AskpassOn,
 			CardPreview:       CardPreviewAuto,
 			AskWaitSeconds:    DefaultAskWaitSeconds,
@@ -1560,7 +1566,7 @@ func DefaultConfig() *UserConfig {
 			AttachmentMaxMiB: AttachmentMaxMiBDefault, AttachmentsPerCard: AttachmentsPerCardDefault,
 			AttachmentSessionMiB: AttachmentSessionMiBDefault,
 		},
-		Shell: ShellConfig{Integration: ShellIntegrationAuto},
+		Shell: ShellConfig{Integration: ShellIntegrationAuto, Kind: ShellKindAuto},
 		Files: FilesConfig{
 			OpenCopyAskMB:    DefaultOpenCopyAskMB,
 			OpenCopyMaxMB:    DefaultOpenCopyMaxMB,
@@ -2537,16 +2543,27 @@ func clampPercent(v, lo, hi, fallback int) int {
 // A launcher such as Rex runs tuios actions --json at its own start, where a
 // new config.toml in the person's folder would be a surprise.
 func LoadExistingUserConfig() (*UserConfig, error) {
-	if _, err := xdg.SearchConfigFile("tuios/config.toml"); err != nil {
+	if _, ok := ExistingConfigPath(); !ok {
 		return nil, nil
 	}
 	return LoadUserConfig()
 }
 
+// DeclaredDaemonBinary is [daemon] binary of the existing config, cleaned, or
+// "" when it is unset, not absolute, or the config cannot be read. It never
+// writes a default config.
+func DeclaredDaemonBinary() string {
+	cfg, err := LoadExistingUserConfig()
+	if err != nil || cfg == nil || !filepath.IsAbs(cfg.Daemon.Binary) {
+		return ""
+	}
+	return filepath.Clean(cfg.Daemon.Binary)
+}
+
 // LoadUserConfig loads the user configuration from XDG config directory
 func LoadUserConfig() (*UserConfig, error) {
-	configPath, err := xdg.SearchConfigFile("tuios/config.toml")
-	if err != nil {
+	configPath, ok := ExistingConfigPath()
+	if !ok {
 		return createDefaultConfig()
 	}
 
@@ -3805,11 +3822,10 @@ func ConfigWarnings(cfg *UserConfig) []string {
 
 // GetConfigPath returns the path to the config file
 func GetConfigPath() (string, error) {
-	path, err := xdg.SearchConfigFile("tuios/config.toml")
-	if err != nil {
-		return xdg.ConfigFile("tuios/config.toml")
+	if path, ok := ExistingConfigPath(); ok {
+		return path, nil
 	}
-	return path, nil
+	return xdg.ConfigFile("tuios/config.toml")
 }
 
 // BorderOverrides are the border colour keys of a, as the theme package takes

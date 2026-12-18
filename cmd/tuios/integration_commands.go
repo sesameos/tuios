@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,8 +11,10 @@ import (
 
 	"github.com/Gaurav-Gosain/tuios/internal/shquote"
 
+	"github.com/Gaurav-Gosain/tuios/internal/config"
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 	"github.com/Gaurav-Gosain/tuios/internal/integration"
+	"github.com/Gaurav-Gosain/tuios/internal/selfbin"
 	"github.com/spf13/cobra"
 )
 
@@ -93,13 +96,102 @@ require line, and has Rex check and reload its config. See docs/REX.md.
 widget in the Omarchy bar and a tuios row in the Omarchy menu. See
 docs/OMARCHY.md.`,
 	}
-	cmd.AddCommand(newIntegrationInstallCommand(), newIntegrationUninstallCommand(), newIntegrationStatusCommand())
+	cmd.AddCommand(newIntegrationInstallCommand(), newIntegrationUninstallCommand(), newIntegrationStatusCommand(), newIntegrationRenderCommand())
+	return cmd
+}
+
+func newIntegrationRenderCommand() *cobra.Command {
+	var mcp, mcpWrite, statusLine, noSkill, backend bool
+	var command, then, socket, pluginDir string
+	cmd := &cobra.Command{
+		Use:   "render harness",
+		Short: "Print, as JSON, what install would write for a harness, and write nothing",
+		Long: `Print what 'tuios integration install' writes for one harness, and change no
+file. It is for configuration that is declared rather than edited in place,
+such as a Nix module or a provisioning tool: it places the output itself, and
+'tuios integration status' then reads the entries as current.
+
+Each file is printed with its anchor (config, the harness's configuration
+directory; home; rex, the folder of Rex's init.lua; or omarchy-plugin, the
+folder of the Omarchy bar widget plugin), its path from there, its format,
+whether install makes it executable, and its content:
+
+  json    a JSON object install merges into the file; the file's other keys stay
+  file    a whole file install owns
+  block   a marked block install appends to the file's own text
+  line    a marked line install appends to the file's own text
+  yaml    a YAML document install merges into the file
+  jsonc   a JSONC object, with its marker comment, whose entries install puts
+          after the file's opening brace
+
+Install takes some choices from the machine. render takes them as flags, so its
+output is the same wherever it runs: --socket names the tool the hook commands
+forward events through (none, nc, socat, or an absolute path to one of them),
+where install reads [agents] hook_socket and, for auto, detects one. A tool
+given by absolute path runs whatever PATH the harness gives its hooks.
+
+What install runs after writing, such as Rex's config check and reload or
+turning on the Omarchy widget, is not rendered.
+
+For omarchy, --plugin-dir names the folder the plugin is built into when it
+is not ~/.config/omarchy/plugins/tuios.agents itself: the manifest and the
+menu row name the menu script by its full path there. Link that folder at
+~/.config/omarchy/plugins/tuios.agents; status then judges it as declared.`,
+		Example: `  tuios integration render claude-code
+  tuios integration render claude-code --command /usr/local/bin/tuios --mcp --statusline --then '~/.claude/statusline.sh'
+  tuios integration render rex --backend
+  tuios integration render omarchy --command /opt/tuios/bin/tuios --plugin-dir /opt/tuios/share/tuios/omarchy/tuios.agents`,
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeIntegrationHarness,
+		RunE: func(_ *cobra.Command, args []string) error {
+			env := integration.SystemEnv()
+			command = cmp.Or(command, selfbin.Program())
+			var r integration.Rendered
+			var err error
+			switch args[0] {
+			case integration.RexID:
+				r = integration.RenderRex(env, backend)
+			case integration.OmarchyID:
+				r, err = integration.RenderOmarchy(env, command, pluginDir)
+			default:
+				t, ok := integration.LookupTarget(args[0])
+				if !ok {
+					return errfmt.Errorf("no integration for %q. Available: %s", args[0], strings.Join(append(integration.HarnessIDs(), integration.RexID, integration.OmarchyID), ", "))
+				}
+				if socket == config.HookSocketNone {
+					socket = ""
+				}
+				r, err = t.Render(env, integration.RenderOptions{
+					Command: command, Socket: socket, MCP: mcp, MCPWrite: mcpWrite,
+					StatusLine: statusLine, Then: then, NoSkill: noSkill,
+				})
+			}
+			if err != nil {
+				return err
+			}
+			out, err := json.MarshalIndent(r, "", "  ")
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Println(string(out))
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&command, "command", "", "Program the entries run (default [daemon] binary, else tuios)")
+	cmd.Flags().StringVar(&socket, "socket", "none", "Tool the hook commands forward events through: none, nc, socat, or an absolute path to one")
+	cmd.Flags().BoolVar(&noSkill, "no-skill", false, "Leave out the tuios skill")
+	cmd.Flags().BoolVar(&mcp, "mcp", false, "Also render the tuios mcp server entry, without the tools that type into panes")
+	cmd.Flags().BoolVar(&mcpWrite, "mcp-write", false, "Render the tuios mcp entry with --write. Implies --mcp")
+	cmd.Flags().BoolVar(&statusLine, "statusline", false, "Also render Claude Code's status line feed")
+	cmd.Flags().StringVar(&then, "then", "", "Your own status line command, which the feed runs. Implies --statusline")
+	cmd.Flags().BoolVar(&backend, "backend", false, "For rex: render the require line that turns on backend mode")
+	cmd.Flags().StringVar(&pluginDir, "plugin-dir", "", "For omarchy: the absolute folder the plugin is built into (default ~/.config/omarchy/plugins/tuios.agents)")
 	return cmd
 }
 
 func newIntegrationInstallCommand() *cobra.Command {
 	var all, mcp, mcpWrite, statusLine, noSkill, force, backend bool
-	var command, then string
+	var command, then, socket string
 	cmd := &cobra.Command{
 		Use:   "install [harness...]",
 		Short: "Write tuios's hook entries into a harness's configuration",
@@ -129,7 +221,14 @@ for the rail and the Inbox, and prints nothing. It is opt in, and a status
 line of your own is never replaced: install then refuses and prints the
 command that keeps it. --then CMD chains to your command, which is run with
 the same input and whose output is printed unchanged, so your status line
-stays as it was. Uninstall puts your command back.`,
+stays as it was. Uninstall puts your command back.
+
+The hook commands forward each event to the daemon through a socket tool, so a
+hook reports without starting tuios, when one is chosen: --socket, else
+[agents] hook_socket in the config. auto, the default, takes nc or socat from
+PATH when it passes a check that it waits for the daemon's answer. none starts
+tuios for each event. nc or socat names the tool, and an absolute path to one
+pins it.`,
 		Example: `  tuios integration install claude-code
   tuios integration install claude-code --mcp
   tuios integration install claude-code --statusline
@@ -153,6 +252,14 @@ stays as it was. Uninstall puts your command back.`,
 				return nil
 			}
 			env := integration.SystemEnv()
+			command = cmp.Or(command, selfbin.Program())
+			if socket != "" {
+				if err := config.CheckHookSocket(socket); err != nil {
+					return errfmt.Errorf("--socket: %w", err)
+				}
+				chosen := integration.ChooseHookSocket(socket, env.LookPath)
+				env.HookSocket = func() string { return chosen }
+			}
 			targets, err := integrationTargets(env, args, all, true)
 			if err != nil {
 				return err
@@ -232,7 +339,8 @@ stays as it was. Uninstall puts your command back.`,
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "Install for every supported harness whose configuration directory exists")
-	cmd.Flags().StringVar(&command, "command", "tuios", "Program the hooks run, when tuios is not on the harness's PATH")
+	cmd.Flags().StringVar(&command, "command", "", "Program the hooks run (default [daemon] binary, else tuios from the harness's PATH)")
+	cmd.Flags().StringVar(&socket, "socket", "", "Tool the hook commands forward events through: auto, none, nc, socat, or an absolute path to one (default: [agents] hook_socket)")
 	cmd.Flags().BoolVar(&noSkill, "no-skill", false, "Do not write the tuios skill for the harness")
 	cmd.Flags().BoolVar(&backend, "backend", false, "For rex: turn on backend mode, and set Rex's Startup command so each new block is a tuios pane")
 	cmd.Flags().BoolVar(&force, "force", false, "For rex: replace a tuios.lua with changes of your own (it is kept as tuios.lua"+integration.BackupSuffix+"). For omarchy: replace a tuios.agents plugin that tuios did not write")
@@ -394,6 +502,7 @@ current install runs, for a tuios that is not on PATH.`,
 				return nil
 			}
 			env := integration.SystemEnv()
+			command = cmp.Or(command, selfbin.Program())
 			targets, err := integrationTargets(env, args, len(args) == 0, false)
 			if err != nil {
 				return err
@@ -406,7 +515,7 @@ current install runs, for a tuios that is not on PATH.`,
 		},
 	}
 	addJSONFlag(cmd, &asJSON, "Print the report as JSON")
-	cmd.Flags().StringVar(&command, "command", "tuios", "Program a current install runs")
+	cmd.Flags().StringVar(&command, "command", "", "Program a current install runs (default [daemon] binary, else tuios)")
 	return cmd
 }
 

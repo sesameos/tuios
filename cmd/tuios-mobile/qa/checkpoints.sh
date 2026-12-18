@@ -37,7 +37,7 @@ checkpoints() {
 turn() {
 	tuios set-agent-state -s qa -w agent working >/dev/null
 	printf '%b' "$2" >"$notes"
-	tuios set-agent-state -s qa -w agent done -m "turn $1 of the notes" >/dev/null
+	tuios set-agent-state -s qa -w agent 'done' -m "turn $1 of the notes" >/dev/null
 	checkpoints "$1" || fail "the daemon takes checkpoint $1"
 }
 # line TEXT: the line of the screen dump that holds TEXT, 0 for none.

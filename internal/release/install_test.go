@@ -144,30 +144,3 @@ func TestDiscardAfterCommitIsSafe(t *testing.T) {
 		t.Errorf("after commit and discard the target is %q (%v)", got, err)
 	}
 }
-
-// TestWritableAnswersForTheDirectoryNotTheFile. The rename needs a writable
-// directory, and a read-only file inside one can still be replaced.
-//
-// Negative control: test the target file's permission bits instead and this
-// fails on the read-only file.
-func TestWritableAnswersForTheDirectoryNotTheFile(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root can write to a mode 0500 directory")
-	}
-	dir := t.TempDir()
-	target := filepath.Join(dir, "tuios")
-	if err := os.WriteFile(target, []byte("old"), 0o400); err != nil {
-		t.Fatal(err)
-	}
-	if !Writable(dir) {
-		t.Error("a writable directory holding a read-only file was reported unwritable")
-	}
-
-	locked := filepath.Join(dir, "locked")
-	if err := os.Mkdir(locked, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	if Writable(locked) {
-		t.Error("a directory this user cannot write to was reported writable")
-	}
-}

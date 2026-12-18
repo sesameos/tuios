@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Gaurav-Gosain/tuios/internal/config"
@@ -45,11 +46,19 @@ func repaintPayload(cols, rows int) []byte {
 // costs a fixed simulated compose. That is the contention in its smallest
 // honest form, and it makes the test independent of how fast this machine
 // happens to compose a real frame.
+//
+// It runs in a synctest bubble, so the compose cost, the key cadence and every
+// wait are exact fake time: the result is the same on every run and machine.
+// The flood yields 4ms after each repaint, so the bubble's clock can move; at
+// twice the 8ms coalescer's rate it is still a flood. When a key and a render
+// signal are ready at the same instant the loop's select picks one at random,
+// so the waits can differ by a frame between runs; the bounds below hold with
+// room for that.
 func TestFloodedPaneLeavesRoomForInput(t *testing.T) {
-	if raceEnabled {
-		t.Skip("wall-clock budget is meaningless under race instrumentation")
-	}
+	synctest.Test(t, testFloodedPaneLeavesRoomForInput)
+}
 
+func testFloodedPaneLeavesRoomForInput(t *testing.T) {
 	const (
 		composeCost = 20 * time.Millisecond
 		keyEvery    = 17 * time.Millisecond
@@ -58,7 +67,7 @@ func TestFloodedPaneLeavesRoomForInput(t *testing.T) {
 
 	ptyDataChan := make(chan struct{}, 1)
 	w := NewDaemonWindow("flood-window-01", "flood", 0, 0, 158, 40, 0, "pty-flood", ptyDataChan, config.DefaultScrollbackLines)
-	t.Cleanup(w.Close)
+	defer w.Close()
 
 	floodDone := make(chan struct{})
 	var offered atomic.Int64
@@ -72,6 +81,7 @@ func TestFloodedPaneLeavesRoomForInput(t *testing.T) {
 			default:
 				w.WriteOutputAsync(payload)
 				offered.Add(1)
+				time.Sleep(4 * time.Millisecond)
 			}
 		}
 	})

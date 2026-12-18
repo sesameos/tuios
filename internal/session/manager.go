@@ -13,6 +13,7 @@ import (
 	"github.com/Gaurav-Gosain/tuios/internal/config"
 	"github.com/Gaurav-Gosain/tuios/internal/errfmt"
 	"github.com/Gaurav-Gosain/tuios/internal/guestenv"
+	"github.com/Gaurav-Gosain/tuios/internal/shellinteg"
 	"github.com/google/uuid"
 )
 
@@ -31,6 +32,7 @@ type Manager struct {
 	preferredShell      atomic.Pointer[string]
 	shellIntegrationOff atomic.Bool
 	shellLogin          atomic.Bool
+	shellSetup          atomic.Pointer[shellinteg.Options]
 	stayOnEmpty         atomic.Bool
 	dragAndDrop         atomic.Bool
 	programResume       atomic.Bool
@@ -144,6 +146,22 @@ func (m *Manager) SetShellLogin(on bool) { m.shellLogin.Store(on) }
 
 // ShellLogin is what SetShellLogin last set, false when nothing did.
 func (m *Manager) ShellLogin() bool { return m.shellLogin.Load() }
+
+// SetShellSetup sets [shell] kind and integration_dir for every session: which
+// shell a new pane runs when its name does not say, and the folder its
+// integration scripts are read from.
+func (m *Manager) SetShellSetup(kind, dir string) {
+	m.shellSetup.Store(&shellinteg.Options{Kind: config.ShellKindOf(kind), Dir: dir})
+}
+
+// ShellSetup is what SetShellSetup last set, the zero Options when nothing
+// did.
+func (m *Manager) ShellSetup() shellinteg.Options {
+	if o := m.shellSetup.Load(); o != nil {
+		return *o
+	}
+	return shellinteg.Options{}
+}
 
 // SetReturnWhenEmpty sets workspaces.return_when_empty for every session.
 func (m *Manager) SetReturnWhenEmpty(on bool) {
@@ -356,6 +374,9 @@ func (m *Manager) CreateSession(name string, cfg *SessionConfig, width, height i
 	}
 	if cfg.ShellLogin == nil {
 		cfg.ShellLogin = m.ShellLogin
+	}
+	if cfg.ShellSetup == nil {
+		cfg.ShellSetup = m.ShellSetup
 	}
 	if cfg.ProgramResume == nil {
 		cfg.ProgramResume = m.ProgramResume

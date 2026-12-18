@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -8,8 +9,14 @@ import (
 	"github.com/quic-go/quic-go"
 )
 
+type stallConn interface {
+	ConnectionStats() quic.ConnectionStats
+	SendDatagram([]byte) error
+	Context() context.Context
+}
+
 type stallProbe struct {
-	c    *quic.Conn
+	c    stallConn
 	base time.Time
 
 	lastWrite atomic.Int64
@@ -31,7 +38,7 @@ const (
 	stallSlowEvery   = time.Second
 )
 
-func newStallProbe(c *quic.Conn) *stallProbe { return &stallProbe{c: c, base: time.Now()} }
+func newStallProbe(c stallConn) *stallProbe { return &stallProbe{c: c, base: time.Now()} }
 
 func (p *stallProbe) wrote() {
 	if p == nil {

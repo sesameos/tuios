@@ -46,10 +46,8 @@ func EnsureRegistry() {
 		registerCraftedThemes()
 		registerOmarchyThemes()
 		rememberBuiltins()
-		if themesDir, err := GetThemesDir(); err == nil {
-			if _, err := LoadCustomThemes(themesDir); err != nil {
-				log.Printf("Warning: error loading custom themes: %v", err)
-			}
+		if _, err := LoadCustomThemes(ThemeDirs()); err != nil {
+			log.Printf("Warning: error loading custom themes: %v", err)
 		}
 	})
 }

@@ -268,13 +268,13 @@ func newInstaller(cmd *cobra.Command, o installOpts) (*installer, func(), error)
 		return nil, nil, err
 	}
 	in := &installer{cmd: cmd, out: cmd.OutOrStdout(), configPath: configPath, o: o, sig: trapSignals()}
-	managed := herdrplugin.DefaultDirs(configPath, nil).ManagedDir()
+	managed := herdrplugin.DefaultDirs(nil).ManagedDir()
 	release, err := herdrplugin.HoldLock(filepath.Join(managed, herdrplugin.InstallLockName))
 	if err != nil {
 		return nil, nil, err
 	}
 	if in.cfg, err = config.PluginsInFile(configPath); err == nil {
-		in.dirs = herdrplugin.DefaultDirs(configPath, in.cfg.Dirs)
+		in.dirs = herdrplugin.DefaultDirs(in.cfg.Dirs)
 		in.state, err = herdrplugin.ReadState(in.dirs.StatePath())
 	}
 	if err != nil {
@@ -662,7 +662,7 @@ func (in *installer) ready(le herdrplugin.LockEntry) bool {
 
 func checkInstallConflict(entries []herdrplugin.Entry, old *herdrplugin.LockEntry, e herdrplugin.LockEntry, replace bool) error {
 	for _, x := range entries {
-		if x.ID != e.ID || (x.Origin != herdrplugin.OriginConfig && x.Origin != herdrplugin.OriginTuios) {
+		if x.ID != e.ID || (x.Origin != herdrplugin.OriginConfig && x.Origin != herdrplugin.OriginTuios && x.Origin != herdrplugin.OriginShared) {
 			continue
 		}
 		if e.Local() && herdrplugin.SamePath(filepath.Dir(x.Path), strings.TrimPrefix(e.Source, herdrplugin.LocalPrefix)) {

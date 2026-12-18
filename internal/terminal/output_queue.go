@@ -12,12 +12,30 @@ const outputQueueKeep = 16
 const outputQueueTrimAfter = time.Second
 
 type outputQueue struct {
-	mu     sync.Mutex
-	buf    []outputChunk
-	head   int
-	n      int
-	closed bool
-	wakeCh chan struct{}
+	mu        sync.Mutex
+	buf       []outputChunk
+	head      int
+	n         int
+	closed    bool
+	wakeCh    chan struct{}
+	batchCap  int
+	batchKept time.Duration
+	queueKept time.Duration
+}
+
+func (q *outputQueue) noteBatch(capacity int, kept time.Duration) {
+	q.mu.Lock()
+	q.batchCap = capacity
+	if kept > 0 {
+		q.batchKept = kept
+	}
+	q.mu.Unlock()
+}
+
+func (q *outputQueue) heldBatch() (capacity int, kept time.Duration) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.batchCap, q.batchKept
 }
 
 func newOutputQueue() *outputQueue {
@@ -80,12 +98,23 @@ func (q *outputQueue) oversized() bool {
 	return len(q.buf) > outputQueueKeep
 }
 
-func (q *outputQueue) trim() {
+func (q *outputQueue) trim() { q.trimAfter(0) }
+
+func (q *outputQueue) trimAfter(idle time.Duration) {
 	q.mu.Lock()
 	if q.n == 0 && len(q.buf) > outputQueueKeep {
 		q.buf, q.head = nil, 0
+		if idle > 0 {
+			q.queueKept = idle
+		}
 	}
 	q.mu.Unlock()
+}
+
+func (q *outputQueue) heldQueue() (slots int, kept time.Duration) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.buf), q.queueKept
 }
 
 func (q *outputQueue) len() int {
